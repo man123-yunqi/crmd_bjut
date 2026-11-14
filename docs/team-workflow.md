@@ -46,6 +46,10 @@ python -c "import swanlab, numpy; print(swanlab.__version__, numpy.__version__)"
 - Git 仓库**不包含** `竞赛训练包/`、`比赛讲解/`、`报名承诺书/`。
 - clone 后，把 `竞赛训练包/` 整个目录复制到仓库根目录（从群文件/网盘获取）。
 - 分支配对：`feat/a-gas`、`feat/b-bearing`、`feat/c-engine`、`feat/harness`。
+- GitHub 推送/拉取失败时，在 Windows 上配置 Git 代理（端口按实际代理软件）：
+  `git config --global http.proxy http://127.0.0.1:7897` 和
+  `git config --global https.proxy http://127.0.0.1:7897`。
+  WSL 默认不能用 Windows 的 localhost 代理，可在 Windows 侧 clone 或启用镜像网络。
 - 首次使用先设置提交身份：
 
 ```bash

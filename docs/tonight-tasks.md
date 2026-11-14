@@ -23,6 +23,20 @@ git config user.email "你的邮箱"
 如果 clone 要求登录：用户名填 GitHub 用户名，密码填 Personal Access Token
 （不是账号密码）。
 
+如果 clone 报 `Connection was reset` 或一直卡住：
+
+- Windows 上配置 Git 代理（端口按自己代理软件的实际端口改）：
+
+```powershell
+git config --global http.proxy http://127.0.0.1:7897
+git config --global https.proxy http://127.0.0.1:7897
+```
+
+- WSL 内如果仍然失败：WSL 默认 NAT 模式不能用 Windows 的 localhost 代理。
+  可以直接在 Windows 侧 clone 到 E 盘，再在 WSL 里访问；
+  或参考 `docs/team-env-setup.md` 启用镜像网络。
+- 实在不行找队长要仓库 ZIP，先看代码，网络恢复后再补 clone。
+
 ## 二、分支分配
 
 | 角色 | 分支 | 任务 |
