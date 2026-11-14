@@ -92,6 +92,24 @@ python -m harness.cli status --config configs/harness-a.example.json
 设计与实测记录见 [`docs/harness.md`](docs/harness.md)；模型调用约束见
 [`docs/model-and-platform-constraints.md`](docs/model-and-platform-constraints.md)。
 
+## 整合与提交（一条命令）
+
+成员代码合并后，自动完成检查、证据导出和提交包生成：
+
+```bash
+python scripts/integrate.py all --team 从容面队 --captain yunqi
+```
+
+产物：
+
+- `evidence/`：每个任务的验证 JSON、决策记录、证据摘要
+- `dist/智训引擎—队伍名称—队长姓名/`：方法说明、验证 JSON、运行说明、
+  源代码、附件
+- `dist/智训引擎—队伍名称—队长姓名.zip`：可直接邮件发送
+
+分步执行：`check` / `evidence` / `package`。完整说明见
+[`docs/integration-guide.md`](docs/integration-guide.md)。
+
 ## 重建 Python 环境（Windows 原生，备用）
 
 本项目使用 Python 3.12：

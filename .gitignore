@@ -39,3 +39,7 @@ tasks/*/outputs/
 tasks/*/*.npz
 tasks/*/swanlog/
 
+# Integration outputs
+evidence/
+dist/
+
