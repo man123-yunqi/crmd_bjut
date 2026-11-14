@@ -30,6 +30,14 @@ python scripts/check_adapter.py <你的任务>
 - 不修改 `harness/`、`configs/`、`docs/`，需要改先找队长
 - 不直接向 `main` 推送
 
+### 截止纪律
+
+**11 月 16 日 18:00 是硬截止。** 队长需要在 11/16 晚验收、11/17 全天整合，
+没有时间等延迟提交。到点未推送的内容按“未完成”处理，不进入最终提交包。
+
+如果某个实验没跑完，优先保证：基线复现 + adapter 可用 + 至少 1 轮完整实验
++ 分析初稿。宁可少一轮，也不要交半成品。
+
 ---
 
 ## 成员 2：任务 A（气体识别）
@@ -63,11 +71,12 @@ python scripts/check_adapter.py <你的任务>
 4. `tasks/a-gas/adapter.py` 通过 `python scripts/check_adapter.py a-gas`
 5. 实验台账写进 `tasks/a-gas/README.md`
 
-### 时间
+### 时间（硬截止 11/16 18:00）
 
-- 11/15 12:00：基线进 SwanLab
-- 11/16 晚：adapter + 2 轮实验完成
-- 11/17：完成分析和结论
+- 11/15 12:00：基线复现并进 SwanLab
+- 11/15 22:00：漂移/误差分析初稿 + 第 1 轮改进实验
+- **11/16 18:00：2 轮实验、adapter、分析、SwanLab 链接全部推送**
+- 11/16 22:00：队长验收，之后不再接收新实验
 
 ---
 
@@ -102,11 +111,12 @@ python scripts/check_adapter.py <你的任务>
 4. `tasks/b-bearing/adapter.py` 通过 `python scripts/check_adapter.py b-bearing`
 5. 确认标签来源声明，写进 `tasks/b-bearing/README.md`
 
-### 时间
+### 时间（硬截止 11/16 18:00）
 
-- 11/15 12:00：基线进 SwanLab
-- 11/16 晚：adapter + 2 轮实验完成
-- 11/17：完成分析和结论
+- 11/15 12:00：基线复现并进 SwanLab
+- 11/15 22:00：漂移/误差分析初稿 + 第 1 轮改进实验
+- **11/16 18:00：2 轮实验、adapter、分析、SwanLab 链接全部推送**
+- 11/16 22:00：队长验收，之后不再接收新实验
 
 ---
 
@@ -141,11 +151,12 @@ python scripts/check_adapter.py <你的任务>
 4. `tasks/c-engine/adapter.py` 通过 `python scripts/check_adapter.py c-engine`
 5. NASA 分数的实现和结果写进 `tasks/c-engine/README.md`
 
-### 时间
+### 时间（硬截止 11/16 18:00）
 
-- 11/15 12:00：基线进 SwanLab
-- 11/16 晚：adapter + 2 轮实验完成
-- 11/17：完成分析和结论
+- 11/15 12:00：基线复现并进 SwanLab
+- 11/15 22:00：漂移/误差分析初稿 + 第 1 轮改进实验
+- **11/16 18:00：2 轮实验、adapter、分析、SwanLab 链接全部推送**
+- 11/16 22:00：队长验收，之后不再接收新实验
 
 ---
 
@@ -184,4 +195,4 @@ python scripts/integrate.py all --team 从容面队 --captain yunqi
 - [ ] `check_adapter.py` 通过
 - [ ] 只提交自己的 `tasks/<任务>/`
 - [ ] 不提交数据、权重、`.env`
-- [ ] 11/17 晚前推送到自己的分支
+- [ ] **11/16 18:00 前推送到自己的分支**
