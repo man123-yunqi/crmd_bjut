@@ -183,10 +183,25 @@ def _check_adapters() -> list[str]:
     return failures
 
 
+def _check_adapters_runtime() -> list[str]:
+    failures = []
+    for item in TASKS:
+        if not (ROOT / "tasks" / item["name"] / "baselines").is_dir():
+            print(f"  adapter {item['name']}: baselines not copied, runtime check skipped")
+            continue
+        ok, output = _run([sys.executable, "scripts/check_adapter.py", item["name"]])
+        if not ok:
+            failures.append(f"adapter {item['name']} runtime failed:\n{output[-800:]}")
+        else:
+            first = output.splitlines()[0] if output else "OK"
+            print(f"  adapter {item['name']}: {first}")
+    return failures
+
+
 def check() -> bool:
     print("== check ==")
     failures: list[str] = []
-    for step in (_check_compile, _check_configs, _check_adapters, _check_tests):
+    for step in (_check_compile, _check_configs, _check_adapters, _check_adapters_runtime, _check_tests):
         failures.extend(step())
     if failures:
         print("\nFAILED:")

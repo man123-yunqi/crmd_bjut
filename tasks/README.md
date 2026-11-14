@@ -53,6 +53,15 @@ python -m harness.cli init --config configs/harness-a.member.json --force
 B/C 换成自己的包名和配置。把 `tasks/*/baselines/` 提交到自己的分支。
 数据仍然留在 `竞赛训练包/*/public/`，不复制、不提交。
 
+### 自检 adapter
+
+```bash
+python scripts/check_adapter.py a-gas
+```
+
+会调用 `evaluate` 和 `predict`，输出官方基线指标和一条预测结果，
+用来确认接口和路径都正确。
+
 ## 三、统一接口
 
 所有任务对外提供同样的四个函数，Harness 和平台 SDK 只依赖这个接口：
