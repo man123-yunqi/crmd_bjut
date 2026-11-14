@@ -53,6 +53,106 @@ def rollback(active_checkpoint):
 
 接口签名和返回结构一经确认不再更改；内部实现可以自由修改。
 
+### 输入输出示例
+
+**train**
+
+```json
+{
+  "previous_checkpoint": "/path/to/checkpoint.npz",
+  "train_batch": {
+    "train": "/path/to/train.jsonl",
+    "validation": "/path/to/validation.jsonl"
+  },
+  "config": {
+    "output_dir": "/path/to/runs/cycle01-retrain",
+    "epochs": 3,
+    "learning_rate": 0.003,
+    "stage_id": "cycle01-retrain"
+  }
+}
+```
+
+返回：
+
+```json
+{
+  "checkpoint": "/path/to/runs/cycle01-retrain/checkpoint.npz",
+  "output_dir": "/path/to/runs/cycle01-retrain"
+}
+```
+
+`output_dir` 必须是新目录，已存在会抛 `FileExistsError`。B 的 `config`
+可加 `"label_provenance": "/path/to/labels-provenance.json"`。
+
+**predict**
+
+A 输入（128 维）：
+
+```json
+{"inputs": {"features": [0.12, -0.03, 0.55, "…共 128 个数"]}}
+```
+
+A 输出：
+
+```json
+{"outputs": [
+  {"label": "Ethanol", "score": 0.91},
+  {"label": "Ethylene", "score": 0.04}
+]}
+```
+
+B 输入（水平/垂直各 17 维）：
+
+```json
+{"inputs": {"features": {"horizontal": [0.1, "…共 17 个"], "vertical": [0.2, "…共 17 个"]}}}
+```
+
+B/C 输出：
+
+```json
+{"outputs": {"value": 1234.5}}
+```
+
+C 输入（3 项设置 + 21 项传感器）：
+
+```json
+{"inputs": {"settings": [-0.0007, 0.0004, 100.0], "sensors": [641.8, "…共 21 个"]}}
+```
+
+**evaluate**
+
+输入：检查点路径 + 带标签的 validation.jsonl。
+
+A 返回：
+
+```json
+{"metrics": {"accuracy": 0.8786, "macro_f1": 0.7140}, "rows": 1244}
+```
+
+B 返回：
+
+```json
+{"metrics": {"mae": 563.11, "rmse": 681.16}, "rows": 1230}
+```
+
+C 返回：
+
+```json
+{"metrics": {"mae": 38.90, "rmse": 52.87}, "rows": 23049}
+```
+
+**rollback**
+
+输入当前检查点，返回 `train()` 记录的父检查点路径；官方基线没有父记录，
+返回 `null`。
+
+```json
+"/path/to/runs/cycle01-retrain/checkpoint.npz"
+```
+
+> 示例中的数值仅表示格式，实际以运行时输出为准。
+
 ## 四、Harness 如何指向你们的代码
 
 Harness 默认指向官方训练包。要用自己改过的代码，复制一份配置并改
