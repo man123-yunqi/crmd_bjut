@@ -221,8 +221,12 @@ CAPTAIN_IDENTITIES='yunqi|yunqi@bjut.local' bash scripts/check_remote.sh
 初始化时把官方代码复制进自己的目录（代码进 Git，数据不进）：
 
 ```bash
-cp -r 竞赛训练包/cpu-a-guide-20261110-v1/baselines tasks/a-gas/baselines
+bash scripts/setup_member_task.sh a-gas
+# 或手工：
+# cp -r 竞赛训练包/cpu-a-guide-20261110-v1/baselines tasks/a-gas/baselines
 ```
+
+脚本会自动切分支、复制 baselines、初始化 Harness 状态。
 
 然后在 `tasks/<任务>/` 下修改、加实验、写分析。详细规则见
 `tasks/README.md`，任务指标和数据边界见各目录的 README。

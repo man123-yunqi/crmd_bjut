@@ -20,17 +20,37 @@ tasks/<任务>/
 └── adapter.py         # 统一接口（可后补）
 ```
 
-## 二、第一步：复制官方代码
+## 二、初始化自己的任务（推荐一条命令）
 
-官方训练包不进 Git，但**代码要进 Git**，这样改动可追溯。
-在仓库根目录执行（以 A 为例）：
+先在 WSL 里激活环境，然后在仓库根目录执行（以 A 为例）：
 
 ```bash
-cp -r 竞赛训练包/cpu-a-guide-20261110-v1/baselines tasks/a-gas/baselines
+source ~/.venvs/aiplus/bin/activate
+bash scripts/setup_member_task.sh a-gas
 ```
 
-B/C 换成自己的包名。然后把 `tasks/*/baselines/` 提交到自己的分支。
+脚本会自动完成：
 
+1. 切到自己的分支（要求工作区干净）
+2. 把 `竞赛训练包/` 链接到仓库根目录（如果不在仓库内）
+3. 复制官方 `baselines/` 到 `tasks/a-gas/baselines`
+4. 用成员配置初始化 Harness 状态并打印结果
+
+训练包在别的路径时：
+
+```bash
+bash scripts/setup_member_task.sh a-gas --packs /path/to/竞赛训练包
+```
+
+### 手工方式（脚本失败时）
+
+```bash
+git checkout feat/a-gas
+cp -r 竞赛训练包/cpu-a-guide-20261110-v1/baselines tasks/a-gas/baselines
+python -m harness.cli init --config configs/harness-a.member.json --force
+```
+
+B/C 换成自己的包名和配置。把 `tasks/*/baselines/` 提交到自己的分支。
 数据仍然留在 `竞赛训练包/*/public/`，不复制、不提交。
 
 ## 三、统一接口

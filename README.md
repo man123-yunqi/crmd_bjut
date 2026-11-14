@@ -55,12 +55,14 @@ tasks/<任务>/
 初始化（以 A 为例，代码进 Git，数据不进）：
 
 ```bash
-git checkout feat/a-gas
-cp -r 竞赛训练包/cpu-a-guide-20261110-v1/baselines tasks/a-gas/baselines
+source ~/.venvs/aiplus/bin/activate
+bash scripts/setup_member_task.sh a-gas    # 切分支 + 复制 baselines + 初始化
 git add tasks/a-gas
 git commit -m "feat(a): import official baseline"
 git push origin feat/a-gas
 ```
+
+训练包不在仓库根目录时加 `--packs /path/to/竞赛训练包`。
 
 统一接口（`tasks/<任务>/adapter.py` 已提供模板）：
 
