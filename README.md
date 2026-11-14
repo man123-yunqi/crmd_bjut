@@ -1,6 +1,13 @@
-# 工业制造模型自进化：团队实验环境
+# 工业制造模型自进化：团队仓库
 
-本目录当前只完成了 SwanLab 云端记录的最小环境，训练代码和官方数据尚未加入。
+智训引擎赛道团队仓库：WSL2 开发环境、自进化 Harness、A/B/C 三个任务的代码、
+SwanLab 实验记录与校赛提交材料。
+
+- 校赛时间与材料：[`docs/school-round-plan.md`](docs/school-round-plan.md)、
+  [`docs/submission-checklist.md`](docs/submission-checklist.md)
+- 团队分工与协作规则：[`docs/team-workflow.md`](docs/team-workflow.md)
+- 今晚任务：[`docs/tonight-tasks.md`](docs/tonight-tasks.md)
+- 实验与配额台账：[`docs/ledger.md`](docs/ledger.md)
 
 ## 团队统一环境（推荐）
 
@@ -22,6 +29,54 @@ wsl -d Ubuntu-22.04 -u root -e bash scripts/setup_docker_captain.sh
 
 > 注意：`wsl --install --web-download` 在团队网络下会因 GitHub 403 失败，
 > 请使用上面的脚本（微软商店渠道）。
+
+## 任务代码与协作
+
+三名成员各自只在自己的目录里写代码，互不修改对方文件：
+
+| 成员 | 分支 | 目录 | 任务 |
+| --- | --- | --- | --- |
+| 成员 2 | `feat/a-gas` | `tasks/a-gas/` | A 气体识别 |
+| 成员 3 | `feat/b-bearing` | `tasks/b-bearing/` | B 轴承 RUL |
+| 成员 4 | `feat/c-engine` | `tasks/c-engine/` | C 发动机 RUL |
+| 队长 | `feat/harness` | `harness/`、`configs/`、`docs/` | Harness 与集成 |
+
+每人目录结构：
+
+```
+tasks/<任务>/
+├── README.md          # 任务指标、数据边界、实验记录
+├── adapter.py         # 冻结接口，不要改函数签名
+├── baselines/         # 从官方训练包复制，在这里修改
+├── experiments/       # 实验脚本与配置
+└── analysis/          # 漂移 / 误差分析
+```
+
+初始化（以 A 为例，代码进 Git，数据不进）：
+
+```bash
+git checkout feat/a-gas
+cp -r 竞赛训练包/cpu-a-guide-20261110-v1/baselines tasks/a-gas/baselines
+git add tasks/a-gas
+git commit -m "feat(a): import official baseline"
+git push origin feat/a-gas
+```
+
+统一接口（`tasks/<任务>/adapter.py` 已提供模板）：
+
+```python
+train(previous_checkpoint, train_batch, config) -> {"checkpoint", "output_dir"}
+predict(checkpoint, inputs) -> 平台预测协议
+evaluate(checkpoint, validation) -> {"metrics", "rows"}
+rollback(active_checkpoint) -> 上一轮检查点或 None
+```
+
+规则：
+
+- 只改自己的 `tasks/<任务>/`，不改别人的目录
+- 不改 `harness/`、`configs/`、`docs/`；接口变更先找队长
+- 不提交数据、检查点、权重、`.env`、`workdir/`、运行输出
+- 详细说明见 [`tasks/README.md`](tasks/README.md)
 
 ## Harness 闭环
 
