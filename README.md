@@ -5,6 +5,7 @@ SwanLab 实验记录与校赛提交材料。
 
 - 校赛时间与材料：[`docs/school-round-plan.md`](docs/school-round-plan.md)、
   [`docs/submission-checklist.md`](docs/submission-checklist.md)
+- 平台接口与提交要求：[`docs/platform-interface.md`](docs/platform-interface.md)
 - 成员任务书（可直接转发）：[`docs/member-briefs.md`](docs/member-briefs.md)
 - 团队分工与协作规则：[`docs/team-workflow.md`](docs/team-workflow.md)
 - 今晚任务：[`docs/tonight-tasks.md`](docs/tonight-tasks.md)
