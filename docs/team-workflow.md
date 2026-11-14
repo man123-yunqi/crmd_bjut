@@ -41,6 +41,18 @@ python -c "import swanlab, numpy; print(swanlab.__version__, numpy.__version__)"
 > 如果安装报 `0x80073D21`，是默认应用安装盘不是 C 盘，脚本会自动修正。
 > 不要用 `wsl --install --web-download`，GitHub 会 403。
 
+### 仓库与数据
+
+- Git 仓库**不包含** `竞赛训练包/`、`比赛讲解/`、`报名承诺书/`。
+- clone 后，把 `竞赛训练包/` 整个目录复制到仓库根目录（从群文件/网盘获取）。
+- 分支配对：`feat/a-gas`、`feat/b-bearing`、`feat/c-engine`、`feat/harness`。
+- 首次使用先设置提交身份：
+
+```bash
+git config user.name "你的名字"
+git config user.email "你的邮箱"
+```
+
 ## 二、分工
 
 | 角色 | 分支 | 主责 | 11/18 前交付 |
