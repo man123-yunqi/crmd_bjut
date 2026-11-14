@@ -100,14 +100,87 @@ git config user.email "你的邮箱"
 
 规则：本地没跑通、镜像超限、输出协议未验证，不申请试运行。
 
-## 六、聚合方式
+## 六、分支协作与合并规则
 
-- `main`：只接收通过验证的合并，队长维护。
-- 每个功能分支只合并自己的目录：`harness/`、`configs/`、`docs/`、
-  `竞赛训练包/<任务>/`。
-- 合并前必须：`python -m unittest discover -s tests` 通过、
-  `python -m harness.cli status` 正常、SwanLab 链接公开可访问。
-- 数据、权重、`.env`、`workdir/`、`.venvs` 一律不进 Git。
+### 6.1 权限
+
+| 角色 | GitHub 权限 | 能做什么 |
+| --- | --- | --- |
+| 队长 | Admin | 改设置、加成员、合并 main、删除仓库 |
+| 组员 | Write | 推自己的 `feat/*` 分支、开 PR；不能改仓库设置 |
+| 指导老师（可选） | Read | 只读 |
+
+**默认 Write 权限可以强推 main**，所以必须用 6.2 的规则约束。
+
+### 6.2 保护 main
+
+仓库 → Settings → Branches（或 Rulesets）→ New branch ruleset：
+
+- 目标分支：`main`
+- 勾选 **Require a pull request before merging**
+- 勾选 **Block force pushes**
+- 如可选项里有 **Require approvals**，设为 1
+
+注意：GitHub 免费版的私有仓库可能不开放分支保护。如果没有这个选项，
+按下面的流程规则执行，并每周检查一次远程提交记录。
+
+### 6.3 合并流程
+
+1. 组员只推自己的分支：
+
+```bash
+git checkout feat/a-gas
+git add .
+git commit -m "feat(a): ..."
+git pull --rebase origin feat/a-gas
+git push origin feat/a-gas
+```
+
+2. 在 GitHub 开 Pull Request：`feat/xxx` → `main`。
+3. 队长审查，本地验证：
+
+```bash
+git checkout main
+git pull origin main
+git merge --no-ff feat/a-gas
+python -m unittest discover -s tests
+python -m harness.cli status --config configs/harness-a.example.json
+```
+
+4. 验证通过后推送并打标签：
+
+```bash
+git push origin main
+git tag -a v0.1-a-gas -m "A baseline and experiments"
+git push origin v0.1-a-gas
+```
+
+5. 其他分支同步最新 main（避免长期落后）：
+
+```bash
+git checkout feat/b-bearing
+git merge main
+```
+
+### 6.4 冲突与回滚
+
+- 冲突时先 `git pull --rebase origin 自己的分支`，手动解决后 `git rebase --continue`。
+- **不要 force push 共享分支**（`main` 和别人的 `feat/*`）。
+- 误合并用 `git revert <commit>` 生成反向提交，不要改写历史。
+- 如果必须回退到某个版本：
+
+```bash
+git checkout main
+git revert --no-commit <错误提交>..HEAD
+git commit -m "revert: ..."
+git push origin main
+```
+
+### 6.5 禁止进入 Git 的内容
+
+- 数据集、模型权重、`.env`、`workdir/`、`.venvs`、`swanlog/`
+- 提交前用 `git status` 检查，发现上述文件先加进 `.gitignore`
+- 每个功能分支只改自己的目录；`harness/` 和 `configs/` 的接口变更需队长确认
 
 ## 七、11/18 前的时间表
 
