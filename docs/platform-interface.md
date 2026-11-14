@@ -104,6 +104,37 @@
 4. 镜像必须能被平台导入并运行，`docker save` 归档要控制在平台允许大小内。
 5. 每数据集 10 轮优化的限制要写进 Harness 的配额控制。
 
+## 七·补充 本地容器自测（2026-11-14）
+
+- `Dockerfile`：基于 `python:3.12-slim`，只装 `numpy==1.26.4`，不包含数据、权重
+- 构建：`bash scripts/build_image.sh`
+- 导出：`dist/harness.tar`，**62 MiB**（镜像 278 MB）
+- 入口：`/app/docker/entrypoint.sh`，默认 `python -m harness.platform_runner`
+
+运行时通过环境变量适配平台：
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `TASK` | `A` | A / B / C |
+| `PACKAGE_ROOT` | `/workspace/package` | 平台挂载的训练包 |
+| `BASELINE_CHECKPOINT` | `$PACKAGE_ROOT/checkpoint.npz` | 起始检查点 |
+| `BATCH_DIR` | `/workspace/batch` | 含 train.jsonl / validation.jsonl |
+| `WORKDIR` | `/workspace/state` | 状态与决策日志 |
+| `OUTPUT_DIR` | `/workspace/output` | decision.json / validation.json |
+| `PYTRIO_API_KEY` | 空 | 有值时启用 LLM 诊断 |
+| `PYTRIO_MODEL` | `Qwen/Qwen3.8-27B` | 模型 ID |
+| `FORCE_ACTION` | 空 | 人工指定动作，仅用于试运行 |
+
+实测（4 核 8 GB、`--network none`、挂载 A 包、`FORCE_ACTION=retrain`）：
+
+- 初始化 + 完整闭环耗时约 **5.9 秒**
+- 决策 `reject`（Macro-F1 提升不足 0.005）
+- 输出 `decision.json`、`validation.json`、`state.json`、`decisions.jsonl`
+- 镜像内单元测试 13 项通过（2 项依赖训练包的测试自动跳过）
+
+平台 SDK 到位后只需要改 `platform_runner.py` 里的环境变量名和目录约定，
+不需要改 Harness 核心逻辑。
+
 ## 八、下一步
 
 - [ ] 向邓老师/平台管理员索取 Harness 容器接口说明

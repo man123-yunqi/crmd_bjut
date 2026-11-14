@@ -114,6 +114,16 @@ python scripts/integrate.py all --team 从容面队 --captain yunqi
 分步执行：`check` / `evidence` / `package`。完整说明见
 [`docs/integration-guide.md`](docs/integration-guide.md)。
 
+## 提交镜像
+
+```bash
+bash scripts/build_image.sh
+```
+
+生成 `dist/harness.tar`（linux/amd64，约 62 MiB）。平台只接受
+`docker save` 归档；镜像不含数据、权重和 API Key。平台接口与运行约定见
+[`docs/platform-interface.md`](docs/platform-interface.md)。
+
 ## 重建 Python 环境（Windows 原生，备用）
 
 本项目使用 Python 3.12：

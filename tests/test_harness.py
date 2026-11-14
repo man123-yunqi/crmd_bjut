@@ -14,6 +14,7 @@ from harness.config import REPO_ROOT, profile_config
 from harness.dataset import read_jsonl
 
 A_PACKAGE = REPO_ROOT / "竞赛训练包" / "cpu-a-guide-20261110-v1"
+A_PACKAGE_AVAILABLE = A_PACKAGE.is_dir()
 CLASSES = ["Ethanol", "Ethylene", "Ammonia", "Acetaldehyde", "Acetone", "Toluene"]
 
 
@@ -125,6 +126,7 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(actions.canonical("Retrain-Lower-LR"), "retrain_lower_lr")
         self.assertIsNone(actions.canonical("delete_everything"))
 
+    @unittest.skipUnless(A_PACKAGE_AVAILABLE, "competition package not available")
     def test_lower_lr_action(self) -> None:
         config = self.config()
         action = actions.build(config, "retrain_lower_lr")
@@ -146,6 +148,7 @@ class StateTests(unittest.TestCase):
 
 
 class DatasetTests(unittest.TestCase):
+    @unittest.skipUnless(A_PACKAGE_AVAILABLE, "competition package not available")
     def test_public_dataset_reads(self) -> None:
         dataset = read_jsonl(A_PACKAGE / "public" / "validation.jsonl", "classification", CLASSES)
         self.assertEqual(dataset["x"].shape[1], 128)
