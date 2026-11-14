@@ -208,6 +208,39 @@ bash scripts/check_remote.sh
 CAPTAIN_IDENTITIES='yunqi|yunqi@bjut.local' bash scripts/check_remote.sh
 ```
 
+### 6.7 任务代码归属
+
+三名成员各自在 `tasks/<任务>/` 里写代码，互不修改对方目录：
+
+| 成员 | 分支 | 目录 |
+| --- | --- | --- |
+| 成员 2 | `feat/a-gas` | `tasks/a-gas/` |
+| 成员 3 | `feat/b-bearing` | `tasks/b-bearing/` |
+| 成员 4 | `feat/c-engine` | `tasks/c-engine/` |
+
+初始化时把官方代码复制进自己的目录（代码进 Git，数据不进）：
+
+```bash
+cp -r 竞赛训练包/cpu-a-guide-20261110-v1/baselines tasks/a-gas/baselines
+```
+
+然后在 `tasks/<任务>/` 下修改、加实验、写分析。详细规则见
+`tasks/README.md`，任务指标和数据边界见各目录的 README。
+
+Harness 要跑成员改过的代码时，把配置里的 `package_root` 改成
+`tasks/<任务>`，例如：
+
+```json
+{
+  "package_root": "tasks/a-gas",
+  "baseline_checkpoint": "../../竞赛训练包/cpu-a-guide-20261110-v1/checkpoint.npz",
+  "data": {
+    "train": "../../竞赛训练包/cpu-a-guide-20261110-v1/public/train.jsonl",
+    "validation": "../../竞赛训练包/cpu-a-guide-20261110-v1/public/validation.jsonl"
+  }
+}
+```
+
 ## 七、11/18 前的时间表
 
 | 时间 | 全员目标 |

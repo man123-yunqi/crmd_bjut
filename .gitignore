@@ -32,3 +32,10 @@ meeting2*.txt
 .browser-profile/
 .playwright-mcp/
 
+# Per-task run artifacts (code is tracked, outputs are not)
+tasks/*/runs/
+tasks/*/artifacts/
+tasks/*/outputs/
+tasks/*/*.npz
+tasks/*/swanlog/
+
