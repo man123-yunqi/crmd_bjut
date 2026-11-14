@@ -1,0 +1,42 @@
+{
+  "task": "A",
+  "profile": "A",
+  "package_root": "竞赛训练包/cpu-a-guide-20261110-v1",
+  "baseline_checkpoint": "checkpoint.npz",
+  "workdir": "workdir/a-demo",
+  "data": {
+    "train": "public/train.jsonl",
+    "validation": "public/validation.jsonl"
+  },
+  "extra_train_args": [],
+  "drift": {
+    "psi_threshold": 0.2,
+    "ks_threshold": 0.2,
+    "label_shift_threshold": 0.1,
+    "metric_drop_threshold": 0.1,
+    "force_rollback_on_drop": true
+  },
+  "gates": {
+    "metric": "macro_f1",
+    "direction": "higher",
+    "min_delta": 0.003,
+    "max_group_delta": 0.03,
+    "max_train_seconds": 600
+  },
+  "actions": {
+    "retrain_epochs": 3,
+    "more_epochs": 6,
+    "lower_lr_factor": 0.5,
+    "allow_rollback": true
+  },
+  "llm": {
+    "enabled": false,
+    "base_url": "https://pytrio.com/api/openai/v1",
+    "api_key_env": "PYTRIO_API_KEY",
+    "model": "Qwen/Qwen3.8-27B",
+    "max_tokens": 512,
+    "timeout": 120,
+    "retries": 1,
+    "enable_thinking": false
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "status": "draft",
+  "method": "RUL targets follow the public XJTU-SY definition published in the task package: for a bearing with N consecutive snapshots, snapshot i has RUL (N - i) minutes. Targets are generated deterministically by the official converter; no hidden labels, future cycles, bearing identifiers or derived health classes are used as model inputs. Review and change status only after the team confirms this declaration with the organizer."
+}
