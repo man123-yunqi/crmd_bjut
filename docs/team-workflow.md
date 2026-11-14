@@ -182,6 +182,32 @@ git push origin main
 - 提交前用 `git status` 检查，发现上述文件先加进 `.gitignore`
 - 每个功能分支只改自己的目录；`harness/` 和 `configs/` 的接口变更需队长确认
 
+### 6.6 每日远程检查
+
+队长每天执行一次：
+
+```bash
+wsl bash scripts/check_remote.sh
+# 或进入 WSL 后：
+bash scripts/check_remote.sh
+```
+
+检查内容：
+
+- `origin/main` 上是否有非队长作者的提交（直接推送的迹象）
+- 四个功能分支是否存在、落后/超前 main 多少
+- 是否有禁止路径被误提交（数据、`.env`、`workdir/`）
+- 本地是否有未提交改动
+
+退出码为 0 表示正常；非 0 需要处理。网络不通时加 `--no-fetch`，
+使用本地已有的远程引用。
+
+作者白名单可通过环境变量覆盖：
+
+```bash
+CAPTAIN_IDENTITIES='yunqi|yunqi@bjut.local' bash scripts/check_remote.sh
+```
+
 ## 七、11/18 前的时间表
 
 | 时间 | 全员目标 |
