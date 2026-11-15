@@ -135,6 +135,27 @@
 平台 SDK 到位后只需要改 `platform_runner.py` 里的环境变量名和目录约定，
 不需要改 Harness 核心逻辑。
 
+## 七·补充 2 续训与产物约定（11/13 平台通知）
+
+平台明确要求：
+
+1. 必须基于官方 baseline 的训练代码和初始检查点修改，后续轮次使用**平台提供的父检查点**，
+   保留真实实验历史。
+2. 禁止从头训练新模型冒充续训；禁止只改文件后缀、附带未使用的父检查点、
+   补造数据元信息来通过校验。
+3. 镜像必须包含**实际运行所需的代码和配置**，并提供**独立预测入口**。
+4. 当前模型产物必须符合 `checkpoint.npz` 交付约定，**产物总量 ≤ 64 MiB**。
+
+本仓库的实现：
+
+- 独立预测入口：`docker run ... aiplus-harness:dev predict`
+  - 环境变量：`TASK`、`CHECKPOINT`、`INPUT`、`OUTPUT`、`PACKAGE_ROOT`
+  - 输入 JSONL 每行 `{"inputs": {...}}`，输出平台预测协议
+- 闭环运行结束后把当前模型复制为 `OUTPUT_DIR/checkpoint.npz`
+- 同时写出 `artifact_manifest.json` 并检查总量 ≤ 64 MiB
+- 实测产物：`checkpoint.npz` 132 KB，全部产物约 **574 KB**
+- 预测入口实测：3 条请求全部返回合法分类结果
+
 ## 八、下一步
 
 - [ ] 向邓老师/平台管理员索取 Harness 容器接口说明

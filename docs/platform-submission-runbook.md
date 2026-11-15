@@ -9,6 +9,8 @@
 | 项目 | 要求 | 当前状态 |
 | --- | --- | --- |
 | 镜像归档 | `docker save` 的 tar，linux/amd64 | `dist/harness.tar`，62 MiB |
+| 独立预测入口 | 镜像内 `predict` 模式，输入输出 JSONL | 已实测 |
+| 模型产物 | `checkpoint.npz`，总量 ≤64 MiB | 实测约 574 KB |
 | 模型标识 | `trio://...` Sampler 完整路径，或平台允许的基础模型 | 用基础模型 Qwen3.8-27B 时填模型名 |
 | PyTRiO API Key | 有效、有额度 | 已充值可用 |
 | 训练记录链接 | SwanLab 公开链接 | 成员实验完成后填 |

@@ -111,7 +111,38 @@ def main() -> int:
             source = Path(config["workdir"]) / name
             if source.is_file():
                 shutil.copy2(source, output / name)
-        print(json.dumps({"decision": record["decision"], "cycle": record["cycle"]}, ensure_ascii=False))
+
+        # Deliver the current industrial model in the checkpoint.npz convention.
+        state = json.loads((Path(config["workdir"]) / "state.json").read_text(encoding="utf-8"))
+        active_checkpoint = Path(state["active"]["checkpoint"])
+        if active_checkpoint.is_file():
+            shutil.copy2(active_checkpoint, output / "checkpoint.npz")
+
+        total = sum(path.stat().st_size for path in output.rglob("*") if path.is_file())
+        if total > 64 * 1024 * 1024:
+            print(f"[ERROR] artifacts exceed 64 MiB: {total} bytes", file=sys.stderr)
+            return 2
+        (output / "artifact_manifest.json").write_text(
+            json.dumps(
+                {
+                    "files": {
+                        path.name: {"bytes": path.stat().st_size}
+                        for path in sorted(output.rglob("*"))
+                        if path.is_file()
+                    },
+                    "total_bytes": total,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        print(
+            json.dumps(
+                {"decision": record["decision"], "cycle": record["cycle"], "artifact_bytes": total},
+                ensure_ascii=False,
+            )
+        )
         return 0
     except Exception as exc:  # noqa: BLE001
         print(f"[ERROR] {type(exc).__name__}: {exc}", file=sys.stderr)
