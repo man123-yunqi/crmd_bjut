@@ -18,8 +18,15 @@ PACK = REPO / "竞赛训练包/cpu-a-guide-20261110-v1"
 RUNS = (
     ("p10", "reproduction", "复现官方基线：从相同配置和种子重新训练", "gas-baseline_v1_reproduction"),
     ("p30", "lr001", "降低学习率能改善跨批次 Macro-F1", "gas-mlp_v1_lr001"),
+    ("p30", "balanced", "短程类别均衡采样能改善少数类", "gas-mlp_v1_balanced"),
+    ("p30", "lr0003", "进一步降低学习率能改善跨批次 Macro-F1", "gas-mlp_v1_lr0003"),
     ("p30", "balanced_long", "类别均衡采样并延长训练能改善少数类", "gas-mlp_v1_balanced-long"),
+    ("p30", "long", "从共同父模型长程续训能改善乙醛识别", "gas-mlp_v1_long"),
+    ("p30", "fast", "提高学习率长程续训能改善乙醛识别", "gas-mlp_v1_fast"),
+    ("p30", "noise01", "仅训练期特征加噪 0.1 能改善跨批次鲁棒性", "gas-mlp_v1_noise01"),
+    ("p30", "noise03", "仅训练期特征加噪 0.3 能改善跨批次鲁棒性", "gas-mlp_v1_noise03"),
     ("p30", "noise06", "仅对训练特征加噪能提高跨批次鲁棒性", "gas-mlp_v1_noise06"),
+    ("p30", "noise10", "仅训练期特征加噪 1.0 能改善跨批次鲁棒性", "gas-mlp_v1_noise10"),
 )
 
 
@@ -28,7 +35,8 @@ def digest(path: Path) -> str:
 
 
 def artifacts(name: str) -> tuple[Path, dict, list[dict]]:
-    folder = TASK / "runs" / ("acetaldehyde-v2" if name == "noise06" else "member2-v1") / name
+    later = {"long", "fast", "noise01", "noise03", "noise06", "noise10"}
+    folder = TASK / "runs" / ("acetaldehyde-v2" if name in later else "member2-v1") / name
     report = json.loads((folder / "training.json").read_text(encoding="utf-8"))
     history = [json.loads(line) for line in (folder / "history.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
     if report["profile"] != "A" or not history:
@@ -88,7 +96,9 @@ def main() -> None:
             job_type=stage,
             tags=[stage, "A", args.member],
             config=config,
+            logdir=str(TASK / "runs" / "swanlab"),
             mode="online",
+            on_online_error="raise",
             public=True,
         )
         for record in history:
@@ -96,8 +106,13 @@ def main() -> None:
             values.update({f"validation/{key}": value for key, value in record["validation"].items()})
             swanlab.log(values, step=record["epoch"])
         swanlab.log({f"final/{key}": value for key, value in report["validation_after"].items()}, step=history[-1]["epoch"] + 1)
-        url = getattr(run, "url", None)
+        url_attr = getattr(run, "url", None)
+        url = url_attr() if callable(url_attr) else url_attr
+        if not url and hasattr(run, "get_url"):
+            url = run.get_url()
         swanlab.finish()
+        if not url:
+            raise RuntimeError(f"SwanLab did not return a cloud URL for {name}")
         print(json.dumps({"name": name, "url": url, "folder": str(folder)}, ensure_ascii=False), flush=True)
 
 

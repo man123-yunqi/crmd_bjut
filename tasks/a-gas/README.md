@@ -24,11 +24,11 @@ seed=42、batch_size=128，Adam，128→32 tanh→6 softmax。仅训练集参与
 
 | 实验 | 学习率 | epoch | 采样 | 起点 F1 | 结果 F1 | Accuracy | 最差类别 F1 | 决策 | SwanLab |
 |---|---:|---:|---|---:|---:|---:|---|---|---|
-| p10 基线复现 | .003 | 20 | uniform | — | 0.714030 | 0.878617 | 乙醛 0 | 对照 | 待登录 |
-| p30 lr001 | 0.001 | 10 | uniform | 0.714030 | 0.717688 | 0.884244 | 乙醛 0 | 接受 | 待登录 |
-| p30 balanced | 0.001 | 20 | balanced | 0.717688 | 0.701519 | 0.870579 | 乙醛 0 | 拒绝 | 待登录 |
-| p30 lr0003 | 0.0003 | 20 | uniform | 0.717688 | 0.717164 | 0.883441 | 乙醛 0 | 拒绝 | 待登录 |
-| p30 balanced_long | 0.001 | 40 | balanced | 0.717688 | 0.722833 | 0.879421 | 乙醛 0 | 接受 | 待登录 |
+| p10 基线复现 | .003 | 20 | uniform | — | 0.714030 | 0.878617 | 乙醛 0 | 对照 | [记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/nw3u8nn3) |
+| p30 lr001 | 0.001 | 10 | uniform | 0.714030 | 0.717688 | 0.884244 | 乙醛 0 | 接受 | [记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/4diyicqb) |
+| p30 balanced | 0.001 | 20 | balanced | 0.717688 | 0.701519 | 0.870579 | 乙醛 0 | 拒绝 | [记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/r00rhwge) |
+| p30 lr0003 | 0.0003 | 20 | uniform | 0.717688 | 0.717164 | 0.883441 | 乙醛 0 | 拒绝 | [记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/0e66tf2p) |
+| p30 balanced_long | 0.001 | 40 | balanced | 0.717688 | 0.722833 | 0.879421 | 乙醛 0 | 接受 | [记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/srs90wzv) |
 
 假设：lr001/lr0003 检查降低学习率能否改善迁移；balanced 检查类别均衡采样能否改善少数类；balanced_long 在短训练失败后检验延长训练的效果。全部候选如实保留，拒绝候选不成为下一轮起点。
 
@@ -48,7 +48,7 @@ seed=42、batch_size=128，Adam，128→32 tanh→6 softmax。仅训练集参与
 | 101 | 1.38157 | 0.43381 |
 | 74 | 1.36584 | 0.27781 |
 
-| 类别 | 训练 | 验证 | 基线 F1 | 最佳 F1 |
+| 类别 | 训练 | 验证 | 基线 F1 | 第一轮最佳 F1 |
 |---|---:|---:|---:|---:|
 | Ethanol | 90 | 164 | 0.683983 | 0.682819 |
 | Ethylene | 98 | 334 | 0.942278 | 0.944615 |
@@ -79,7 +79,7 @@ seed=42、batch_size=128，Adam，128→32 tanh→6 softmax。仅训练集参与
   0   0   0   0   0   5
 ```
 
-乙醛 109 条中 108 条被预测为乙醇，乙醛 F1 仍为 0；均衡采样没有解决这个跨批次错误。甲苯验证只有 5 条，最佳候选增益部分来自其他类别误报甲苯减少，小样本使该指标不稳定。反复使用同一验证批次选候选存在选择偏差，未做隐藏测试与多种子统计。
+第一轮乙醛 109 条中 108 条被预测为乙醇，乙醛 F1 仍为 0；均衡采样没有解决这个跨批次错误。甲苯验证只有 5 条，第一轮候选增益部分来自其他类别误报甲苯减少，小样本使该指标不稳定。反复使用同一验证批次选候选存在选择偏差，未做隐藏测试与多种子统计。
 
 ## 修改与整合说明
 
@@ -92,8 +92,8 @@ seed=42、batch_size=128，Adam，128→32 tanh→6 softmax。仅训练集参与
 
 ## 待补与限制
 
-`experiments/upload_swanlab.py` 用于核对本地训练产物后，上传基线与三轮已完成实验的逐 epoch 历史。登录、上传、公开性验收以实际结果为准。当前未用试运行配额、未做平台评测。PyTRiO 驱动、最终镜像和全队闭环整合属于队长范围。
+`experiments/upload_swanlab.py` 核对数据和检查点摘要，再将已完成实验的逐 epoch 历史上传。11 条本地记录均已上传到团队项目；无登录浏览器可见实验名、完成状态和指标。基线首次上传时 URL 接口调用出错，产生一条同名失败记录；上表引用重新上传且状态为“完成”的记录。重跑上传脚本会产生新记录，按需用 `--only` 指定单条。当前未用试运行配额、未做平台评测。PyTRiO 驱动、最终镜像和全队闭环整合属于队长范围。
 
 ## 第二轮乙醛优化更新
 
-已完成六组后续实验：最佳整体 Macro-F1 **0.734448**、Accuracy **0.897106**、乙醛 F1 **0.052632**（109 条仅正确 3 条，仍需改进）。本页上方为第一轮历史记录；当前候选改为 `runs/acetaldehyde-v2/noise06/checkpoint.npz`。训练包身份、GitHub 参考、完整新台账和修改原因见 [第二轮分析](analysis/acetaldehyde-v2.md)。
+已完成六组后续实验：最佳整体 Macro-F1 **0.734448**、Accuracy **0.897106**、乙醛 F1 **0.052632**（109 条仅正确 3 条，仍需改进）。本页上方为第一轮历史记录；当前候选改为 `runs/acetaldehyde-v2/noise06/checkpoint.npz`，其 [公开 SwanLab 记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/ek60s3b7) 已完成。训练包身份、GitHub 参考、完整新台账和修改原因见 [第二轮分析](analysis/acetaldehyde-v2.md)。

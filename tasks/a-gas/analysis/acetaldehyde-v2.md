@@ -26,14 +26,14 @@
 
 均为 balanced 采样、seed=42、batch=128、200 个追加 epoch；标准化参数和推理预处理完全不变。父模型整体 Macro-F1=0.722833、乙醛 F1=0。
 
-| 候选 | lr | 噪声标准差 | Macro-F1 | Accuracy | 乙醛 F1 | 乙醛正确数/109 | 选择 |
-|---|---:|---:|---:|---:|---:|---:|---|
-| long | 0.003 | 0 | 0.628251 | 0.823151 | 0.052632 | 3 | 未选 |
-| fast | 0.01 | 0 | 0.649295 | 0.838424 | 0.052632 | 3 | 未选 |
-| noise01 | 0.003 | 0.1 | 0.661094 | 0.844855 | 0.053097 | 3 | 未选 |
-| noise03 | 0.003 | 0.3 | 0.733510 | 0.895498 | 0.052632 | 3 | 未选 |
-| noise06 | 0.003 | 0.6 | 0.734448 | 0.897106 | 0.052632 | 3 | 保留 |
-| noise10 | 0.003 | 1.0 | 0.717334 | 0.890675 | 0.018018 | 1 | 未选 |
+| 候选 | lr | 噪声标准差 | Macro-F1 | Accuracy | 乙醛 F1 | 乙醛正确数/109 | 选择 | SwanLab |
+|---|---:|---:|---:|---:|---:|---:|---|---|
+| long | 0.003 | 0 | 0.628251 | 0.823151 | 0.052632 | 3 | 未选 | [记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/eoxeuog2) |
+| fast | 0.01 | 0 | 0.649295 | 0.838424 | 0.052632 | 3 | 未选 | [记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/fufa6rvt) |
+| noise01 | 0.003 | 0.1 | 0.661094 | 0.844855 | 0.053097 | 3 | 未选 | [记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/j2mgpslm) |
+| noise03 | 0.003 | 0.3 | 0.733510 | 0.895498 | 0.052632 | 3 | 未选 | [记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/xcfolfe9) |
+| noise06 | 0.003 | 0.6 | 0.734448 | 0.897106 | 0.052632 | 3 | 保留 | [记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/ek60s3b7) |
+| noise10 | 0.003 | 1.0 | 0.717334 | 0.890675 | 0.018018 | 1 | 未选 | [记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/w1oxigjb) |
 
 选择依据为公开验证 Macro-F1。noise01 的乙醛 F1 略高，但总体成绩明显退化，未选。最佳 noise06 的乙醛预测共 5 条，3 条正确，precision=0.6、recall=3/109=0.027523、F1=0.052632。仍有 105 条乙醛预测为乙醇、1 条预测为甲苯，因此只是有限改善，不能宣称解决。
 
@@ -64,7 +64,7 @@ python3 tasks/a-gas/experiments/refine_acetaldehyde.py --output tasks/a-gas/runs
 
 ## 实验局限
 
-当前没有外部测试成绩，所有调参仍使用同一公开验证批次，有选择偏差。官方检查点固定 seed=42，没有重新初始化做多种子结论。四轮旧实验加六组新实验共十组本地候选，不代表平台已使用任何评测次数。云端公开记录验收以 SwanLab 实际链接为准。
+当前没有外部测试成绩，所有调参仍使用同一公开验证批次，有选择偏差。官方检查点固定 seed=42，没有重新初始化做多种子结论。四轮旧实验加六组新实验共十组本地候选，不代表平台已使用任何评测次数。11 条记录（含基线）已上传团队 SwanLab 项目；无登录浏览器确认项目和指标可访问。
 
 ## 最终验证
 
