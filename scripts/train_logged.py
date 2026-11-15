@@ -56,6 +56,7 @@ def main() -> int:
     parser.add_argument("--label-provenance")
     parser.add_argument("--experiment-name")
     parser.add_argument("--member", default=os.getenv("TEAM_MEMBER", "member"))
+    parser.add_argument("--group", default="", help="optional group, e.g. A-gas or 2026-11-15")
     parser.add_argument("--project", default="industrial-self-evolution")
     parser.add_argument("--workspace", default="crmd_bjut")
     parser.add_argument("--mode", default="online", choices=["online", "offline", "local", "disabled"])
@@ -122,6 +123,8 @@ def main() -> int:
             workspace=args.workspace or None,
             name=name,
             description=f"{args.stage} {args.profile} {args.hypothesis}".strip(),
+            group=args.group or None,
+            job_type=args.stage,
             tags=[args.stage, args.profile, args.member],
             config=config,
             mode=args.mode,

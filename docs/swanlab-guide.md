@@ -129,7 +129,36 @@ python scripts/train_logged.py ... --mode offline
 python scripts/train_logged.py ... --mode disabled
 ```
 
-## 7. 常见问题
+## 7. 团队协作：一个项目记录所有人
+
+原则：**一个组织、一个项目、每人自己的账号**。不要每人建一个项目，
+也不要共用账号或 API Key。
+
+1. 组织管理员在 SwanLab 组织 `crmd_bjut` 的成员管理里邀请三名组员
+2. 每人在自己的 WSL 里 `swanlab login`，使用自己的 Key
+3. 所有实验都记录到 `industrial-self-evolution` 项目
+4. 用 `scripts/train_logged.py` 跑训练，自动带上：
+   - tag：阶段（p10/p20/...）、任务（A/B/C）、成员
+   - group：可选，建议用 `A-gas` / `B-bearing` / `C-engine`
+5. 项目公开设置一次，所有 run 都会继承
+
+队长每天汇总一次：
+
+```bash
+source ~/.venvs/aiplus/bin/activate
+python scripts/swanlab_ledger.py
+```
+
+会生成 `docs/swanlab-ledger.md`，包含每个人的运行数、实验名、假设和链接。
+发现某人没有记录时，直接对照台账催办。
+
+验收标准（每人）：
+
+- 至少 3 条记录：基线 `p10` + 2 轮改进实验
+- 每条都有公开链接
+- 实验名包含负责人、阶段、任务和关键改动
+
+## 8. 常见问题
 
 | 现象 | 处理 |
 | --- | --- |
@@ -137,5 +166,6 @@ python scripts/train_logged.py ... --mode disabled
 | `API key is required` | 检查 `.env` 里是否有一行空的 `SWANLAB_API_KEY=`；它会让 SDK 跳过 `.netrc` 登录。注释掉该行即可 |
 | 上传失败但训练完成 | 结果已保留，修好网络后用 `--mode online` 重跑记录 |
 | 项目里看不到运行 | 检查 project / workspace 是否为 `industrial-self-evolution` / `crmd_bjut` |
+| 看不到别人的运行 | 确认对方已加入 `crmd_bjut` 组织，且登录的是自己的账号 |
 | 链接提示“登录后查看” | 项目还是私有，到网页项目设置里改为公开 |
 | 想记录额外指标 | 在脚本的 `swanlab.log` 处追加字段 |
