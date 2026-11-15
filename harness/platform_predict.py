@@ -17,6 +17,7 @@ Output follows the platform protocol:
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -45,11 +46,20 @@ def _code_root(task: str) -> Path:
 
 
 def main() -> int:
-    task = os.environ.get("TASK", "A").upper()
+    parser = argparse.ArgumentParser(description="PyTRiO harness prediction entry point")
+    parser.add_argument("--task", default=os.environ.get("TASK", "A"))
+    parser.add_argument("--package-root", default=os.environ.get("PACKAGE_ROOT", "/workspace/package"))
+    parser.add_argument("--checkpoint", default=os.environ.get("CHECKPOINT"))
+    parser.add_argument("--input", default=os.environ.get("INPUT", "/workspace/batch/requests.jsonl"))
+    parser.add_argument("--output", default=os.environ.get("OUTPUT", "/workspace/output/predictions.jsonl"))
+    args = parser.parse_args()
+
+    task = args.task.upper()
     if task not in TASKS:
         print(f"unsupported TASK={task!r}", file=sys.stderr)
         return 2
 
+    os.environ["PACKAGE_ROOT"] = args.package_root
     code_root = _code_root(task)
     sys.path.insert(0, str(code_root))
 
@@ -57,10 +67,10 @@ def main() -> int:
     from baselines.predict import predict
 
     checkpoint = Path(
-        os.environ.get("CHECKPOINT", Path(os.environ.get("PACKAGE_ROOT", "/workspace/package")) / "checkpoint.npz")
+        args.checkpoint or (Path(args.package_root) / "checkpoint.npz")
     ).resolve()
-    source = Path(os.environ.get("INPUT", "/workspace/batch/requests.jsonl")).resolve()
-    target = Path(os.environ.get("OUTPUT", "/workspace/output/predictions.jsonl")).resolve()
+    source = Path(args.input).resolve()
+    target = Path(args.output).resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
 
     if not checkpoint.is_file():

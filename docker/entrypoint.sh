@@ -13,7 +13,8 @@ case "${1:-run}" in
     exec python -m harness.platform_runner
     ;;
   predict)
-    exec python -m harness.platform_predict
+    shift || true
+    exec python -m harness.platform_predict "$@"
     ;;
   check)
     exec python -m unittest discover -s /app/tests
