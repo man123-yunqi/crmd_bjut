@@ -92,12 +92,17 @@ SwanLab config：
 - `validation/mae`、`validation/rmse`（B/C）
 - `final/*`：最终验证指标
 
-## 4. 让记录公开
+## 4. 让记录公开（必须手动设置一次）
 
-- 脚本默认 `public=True`
-- 仍然建议在 SwanLab 项目设置里确认「公开」已开启
-- 提交前用**无痕窗口**打开链接，确认不登录也能访问
-- 把链接填进 `docs/ledger.md` 和 `tasks/<任务>/README.md`
+`public=True` 只影响新建 run 的默认值，**不会把已有的私有项目改成公开**。
+第一次使用时要在网页里设置：
+
+1. 登录 <https://swanlab.cn>
+2. 打开项目 `crmd_bjut / industrial-self-evolution`
+3. 项目设置 → 可见性/公开 → 设为公开
+4. 用**无痕窗口**打开 run 链接，确认不登录也能看到指标
+
+提交前把链接填进 `docs/ledger.md` 和 `tasks/<任务>/README.md`。
 
 ## 5. 命名规范
 
@@ -129,7 +134,8 @@ python scripts/train_logged.py ... --mode disabled
 | 现象 | 处理 |
 | --- | --- |
 | `You are not logged in` | 先 `swanlab login` |
+| `API key is required` | 检查 `.env` 里是否有一行空的 `SWANLAB_API_KEY=`；它会让 SDK 跳过 `.netrc` 登录。注释掉该行即可 |
 | 上传失败但训练完成 | 结果已保留，修好网络后用 `--mode online` 重跑记录 |
 | 项目里看不到运行 | 检查 project / workspace 是否为 `industrial-self-evolution` / `crmd_bjut` |
-| 链接打不开 | 检查是否公开，或用无痕窗口验证 |
+| 链接提示“登录后查看” | 项目还是私有，到网页项目设置里改为公开 |
 | 想记录额外指标 | 在脚本的 `swanlab.log` 处追加字段 |
