@@ -60,31 +60,29 @@ git push origin feat/你的分支
 - 不直接向 `main` 推送
 - 不使用 PyTRiO 之外的模型或外部 API，不使用 Embedding 模型
 
-### 0.6 SwanLab 记录模板
+### 0.6 SwanLab 记录
 
-每个实验都要有公开链接。在实验脚本里这样包一层：
+每人先登录一次：
 
-```python
-import swanlab
-
-run = swanlab.init(
-    project="industrial-self-evolution",
-    workspace="crmd_bjut",
-    experiment_name="20261115_成员2_p10_gas-baseline_v1_none_s42",
-    config={
-        "hypothesis": "复现官方基线",
-        "git_commit": "...",
-        "dataset_version": "A-v1",
-        "hyperparameters": {"epochs": 5, "learning_rate": 0.003, "batch_size": 128},
-        "seed": 42,
-        "environment": "Ubuntu 22.04 / Python 3.12 / NumPy 1.26.4 / CPU",
-    },
-)
-# ... 运行训练 ...
-swanlab.log({"macro_f1": result["validation_after"]["macro_f1"],
-             "accuracy": result["validation_after"]["accuracy"]})
-run.finish()
+```bash
+swanlab login
+swanlab verify
 ```
+
+然后直接用仓库脚本跑训练，**会自动记录每个 epoch 的指标和实验配置**：
+
+```bash
+python scripts/train_logged.py \
+  --package-root tasks/你的任务 --profile A \
+  --train <训练集> --validation <验证集> \
+  --from-baseline <官方checkpoint> \
+  --epochs 5 --output tasks/你的任务/runs/p10-baseline \
+  --experiment-name 20261115_成员2_p10_gas-baseline_v1_none_s42 \
+  --member 成员2 --stage p10 --hypothesis "复现官方基线"
+```
+
+A/B/C 的完整命令、字段说明和常见问题见
+[`docs/swanlab-guide.md`](swanlab-guide.md)。
 
 命名：`<日期>_<负责人>_<阶段>_<模型或策略>_<数据版本>_<关键改动>_<seed>`
 阶段：`p00` 冒烟、`p10` 基线、`p20` 漂移、`p30` 策略、`p40` 闭环、`p50` 候选。

@@ -9,6 +9,7 @@ SwanLab 实验记录与校赛提交材料。
 - 平台提交操作手册：[`docs/platform-submission-runbook.md`](docs/platform-submission-runbook.md)
 - 技术报告草稿：[`docs/technical-report.md`](docs/technical-report.md)
 - 演示视频脚本：[`docs/demo-video-script.md`](docs/demo-video-script.md)
+- SwanLab 记录指南：[`docs/swanlab-guide.md`](docs/swanlab-guide.md)
 - 成员任务书（可直接转发）：[`docs/member-briefs.md`](docs/member-briefs.md)
 - 团队分工与协作规则：[`docs/team-workflow.md`](docs/team-workflow.md)
 - 今晚任务：[`docs/tonight-tasks.md`](docs/tonight-tasks.md)

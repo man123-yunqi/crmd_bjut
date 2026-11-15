@@ -21,7 +21,7 @@ def log_cycle(config: dict[str, Any], record: dict[str, Any]) -> str | None:
         run = swanlab.init(
             project=settings.get("project", "industrial-self-evolution"),
             workspace=settings.get("workspace") or None,
-            experiment_name=f"cycle{record['cycle']:02d}-{record['decision']}-{record['action']['name']}",
+            name=f"cycle{record['cycle']:02d}-{record['decision']}-{record['action']['name']}",
             config={
                 "task": record["task"],
                 "action": record["action_description"],
@@ -31,7 +31,8 @@ def log_cycle(config: dict[str, Any], record: dict[str, Any]) -> str | None:
                 "batch_train": record["batch"]["train"],
                 "batch_validation": record["batch"]["validation"],
             },
-            logdir=str(settings.get("logdir", "swanlog")),
+            log_dir=str(settings.get("logdir", "swanlog")),
+            on_online_error="offline",
         )
         metrics: dict[str, float] = {}
         for key, value in (record.get("before", {}).get("metrics") or {}).items():
