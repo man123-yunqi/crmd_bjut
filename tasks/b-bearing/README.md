@@ -28,6 +28,14 @@
 
 > 参照基准：验证集 RUL 标准差 = **465.5 分钟**，即"完全不看特征、预测均值"的 RMSE 下界。
 
+## SwanLab 记录（公开）
+
+| 阶段 | 实验 | 链接 |
+| --- | --- | --- |
+| p10 | 基线复现 | <https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/rqv7mive> |
+| p30 | log1p 目标变换 | <https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/j8hslv35> |
+| p30 | 非对称损失 | <https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/42w829r7> |
+
 ## 误差分析（一页）
 
 ### 1. 总体
