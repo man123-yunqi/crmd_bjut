@@ -9,10 +9,11 @@
 set -euo pipefail
 
 case "${1:-run}" in
-  run)
-    exec python -m harness.platform_runner
+  run|train|train-cycle)
+    shift || true
+    exec python -m harness.platform_runner "$@"
     ;;
-  predict)
+  predict|infer|inference)
     shift || true
     exec python -m harness.platform_predict "$@"
     ;;

@@ -29,6 +29,9 @@ COPY docker ./docker
 COPY README.md requirements.txt ./
 
 RUN chmod +x docker/entrypoint.sh \
+    && printf '#!/bin/sh\nexec /app/docker/entrypoint.sh run "$@"\n' > /app/run.sh \
+    && printf '#!/bin/sh\nexec /app/docker/entrypoint.sh predict "$@"\n' > /app/predict.sh \
+    && chmod +x /app/run.sh /app/predict.sh \
     && mkdir -p /workspace/package /workspace/batch /workspace/state /workspace/output
 
 ENTRYPOINT ["/app/docker/entrypoint.sh"]

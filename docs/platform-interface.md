@@ -161,6 +161,52 @@
 - 实测产物：`checkpoint.npz` 132 KB，全部产物约 **574 KB**
 - 预测入口实测：3 条请求全部返回合法分类结果
 
+## 七·补充 3 标准容器约定（主办方未提供 SDK）
+
+老师没有下发容器接口文档，因此镜像按通用约定实现，并自动识别常见挂载路径。
+
+入口：
+
+```bash
+/app/docker/entrypoint.sh run       # 或 train / train-cycle
+/app/docker/entrypoint.sh predict   # 或 infer / inference
+/app/run.sh                         # run 的快捷方式
+/app/predict.sh                     # predict 的快捷方式
+```
+
+环境变量（都可选）：
+
+| 变量 | 默认/自动识别 |
+| --- | --- |
+| `TASK` | `A` |
+| `PACKAGE_ROOT` | `/workspace/package`、`/data/package`、`/app/package`、`/package` |
+| `BASELINE_CHECKPOINT` | 包内 `checkpoint.npz` 或常见挂载位置 |
+| `BATCH_DIR` | `/workspace/batch`、`/data/batch`、`/input`、`/workspace/input` |
+| `WORKDIR` | `/workspace/state`、`/state` |
+| `OUTPUT_DIR` | 优先**真实挂载**的 `/workspace/output`、`/output`、`/data/output` |
+| `PYTRIO_API_KEY` | 设置后启用 LLM 诊断 |
+| `PYTRIO_BASE_URL` | `https://pytrio.com/api/openai/v1` |
+| `PYTRIO_MODEL` | `Qwen/Qwen3.8-27B` |
+| `FORCE_ACTION` | 可选，人工指定白名单动作 |
+
+也支持命令行参数：`--task`、`--package-root`、`--checkpoint`、`--batch-dir`、
+`--workdir`、`--output-dir`、`--force-action`、`--llm/--no-llm`。
+
+行为：
+
+- 如果平台不挂载训练包，会回退到镜像内的 `tasks/<任务>/baselines`（需要成员代码已打进镜像）
+- 输出优先写入真实挂载目录，避免写进容器临时盘
+- `run` 输出 `decision.json`、`validation.json`、`state.json`、`decisions.jsonl`、
+  `checkpoint.npz`、`artifact_manifest.json`
+- `predict` 读取 JSONL 请求，输出平台预测协议；找不到请求文件时可用 validation.jsonl 的 inputs
+
+已实测两种布局：
+
+| 布局 | 包 | 批次 | 输出 | 结果 |
+| --- | --- | --- | --- | --- |
+| 标准 | `/workspace/package` | `/workspace/batch` | `/workspace/output` | 通过 |
+| 替代 | `/data/package` | `/data/batch` | `/data/output` | 通过 |
+
 ## 八、下一步
 
 - [ ] 向邓老师/平台管理员索取 Harness 容器接口说明
