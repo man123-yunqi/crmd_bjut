@@ -6,6 +6,7 @@ SwanLab 实验记录与校赛提交材料。
 - 校赛时间与材料：[`docs/school-round-plan.md`](docs/school-round-plan.md)、
   [`docs/submission-checklist.md`](docs/submission-checklist.md)
 - 平台接口与提交要求：[`docs/platform-interface.md`](docs/platform-interface.md)
+- 容器标准约定：[`docs/container-contract.md`](docs/container-contract.md)
 - 平台提交操作手册：[`docs/platform-submission-runbook.md`](docs/platform-submission-runbook.md)
 - 技术报告草稿：[`docs/technical-report.md`](docs/technical-report.md)
 - 演示视频脚本：[`docs/demo-video-script.md`](docs/demo-video-script.md)

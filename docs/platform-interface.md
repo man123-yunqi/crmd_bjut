@@ -163,6 +163,9 @@
 
 ## 七·补充 3 标准容器约定（主办方未提供 SDK）
 
+完整标准约定见 [`container-contract.md`](container-contract.md)，
+镜像内也附带了 `/app/CONTAINER.md`。
+
 老师没有下发容器接口文档，因此镜像按通用约定实现，并自动识别常见挂载路径。
 
 入口：

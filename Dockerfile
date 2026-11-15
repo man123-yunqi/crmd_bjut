@@ -26,6 +26,7 @@ COPY configs ./configs
 COPY tasks ./tasks
 COPY tests ./tests
 COPY docker ./docker
+COPY docs/container-contract.md ./CONTAINER.md
 COPY README.md requirements.txt ./
 
 RUN chmod +x docker/entrypoint.sh \
