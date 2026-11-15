@@ -10,9 +10,11 @@ import time
 
 try:
     from .model import Model, checkpoint_digest, _THREADS
+    from .pair_head import fit_pair_head
     from .data import read_dataset, sha256
 except ImportError:
     from model import Model, checkpoint_digest, _THREADS
+    from pair_head import fit_pair_head
     from data import read_dataset, sha256
 import numpy as np
 
@@ -39,7 +41,7 @@ def metrics(model, data):
 
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
-              sampling=None, input_noise=None):
+              sampling=None, input_noise=None, pair_head=False):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -94,6 +96,11 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         raise ValueError("epochs must be in 1..10000")
     initial_steps, initial_epochs = model.meta["steps"], model.meta["epochs"]
     validation_before = metrics(model, validation)
+    if pair_head:
+        if config["profile"] != "A":
+            raise ValueError("pair head is only defined for task A")
+        model.meta["pair_head"] = fit_pair_head(train["x"], train["y"], classes)
+        model.validate()
     started = time.monotonic()
     records = []
     for _ in range(count):
@@ -126,8 +133,10 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                       "learning_rate": model.meta["learning_rate"], "batch_size": model.meta["batch_size"],
                       "requested_epochs": count, "classes": model.meta["classes"],
                       "sampling": model.meta.get("sampling", "uniform"),
-                      "input_noise": model.meta.get("input_noise", 0.0)},
-                  "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py")},
+                      "input_noise": model.meta.get("input_noise", 0.0),
+                      "pair_head": {"enabled": "pair_head" in model.meta,
+                                    "regularization": model.meta.get("pair_head", {}).get("regularization")}},
+                  "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py", "pair_head.py")},
                   "label_provenance": provenance, "created_at": datetime.now(timezone.utc).isoformat()}
         (staging / "training.json").write_text(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2) + "\n")
         with (staging / "history.jsonl").open("w") as stream:
@@ -153,6 +162,7 @@ def main():
     parser.add_argument("--stage-id", default="baseline")
     parser.add_argument("--sampling", choices=("uniform", "balanced"))
     parser.add_argument("--input-noise", type=float)
+    parser.add_argument("--pair-head", action="store_true", help="fit A ethanol/acetaldehyde correction on training rows only")
     parser.add_argument("--label-provenance", help="Required for B: JSON with status and method; declared approval is not verified here")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
@@ -160,7 +170,7 @@ def main():
     report = train_run(args.profile, args.train, args.validation, args.output, resume=args.resume or args.from_baseline,
         epochs=args.epochs, learning_rate=args.learning_rate, batch_size=args.batch_size, seed=args.seed,
         stage_id=args.stage_id, label_provenance=args.label_provenance, sampling=args.sampling,
-        input_noise=args.input_noise)
+        input_noise=args.input_noise, pair_head=args.pair_head)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 

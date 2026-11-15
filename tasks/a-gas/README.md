@@ -1,6 +1,8 @@
 # 成员 2 A 气体识别交付
 
-分支 `feat/a-gas`，修改范围仅 `tasks/a-gas/`。2026-11-15 已完成本地实验与接口实现。SwanLab 链接以实际公开上传为准。以下均为公开验证成绩，不是平台正式成绩。
+分支 `feat/a-gas`，修改范围仅 `tasks/a-gas/`。2026-11-16 已完成本地实验与接口实现。以下均为公开验证成绩，不是平台正式成绩。
+
+**按主指标 Macro-F1 的当前公开验证最佳为 0.928085；乙醛 F1 0.968610（108/109 条识别正确），Accuracy 0.964630。**直接从官方检查点拟合校正头即可复现；[公开 SwanLab 记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/vlfechku)。长程续训候选的乙醛 F1 和 Accuracy 更高，完整对比见[第三轮乙醛分析](analysis/acetaldehyde-v3.md)。隐藏测试表现未知。
 
 ## 环境与复现
 
@@ -10,6 +12,9 @@
 
 ```sh
 python3 tasks/a-gas/experiments/run_experiments.py --package 竞赛训练包/cpu-a-guide-20261110-v1 --output tasks/a-gas/runs/member2-v1
+python3 tasks/a-gas/experiments/refine_acetaldehyde.py --output tasks/a-gas/runs/acetaldehyde-v2
+python3 tasks/a-gas/experiments/train_pair_head.py --output tasks/a-gas/runs/acetaldehyde-v3/pair_head
+python3 tasks/a-gas/experiments/train_pair_head.py --parent 竞赛训练包/cpu-a-guide-20261110-v1/checkpoint.npz --output tasks/a-gas/runs/acetaldehyde-v3/official_pair_head
 python3 scripts/check_adapter.py a-gas
 python3 tasks/a-gas/experiments/test_task.py
 cd tasks/a-gas
@@ -92,8 +97,12 @@ seed=42、batch_size=128，Adam，128→32 tanh→6 softmax。仅训练集参与
 
 ## 待补与限制
 
-`experiments/upload_swanlab.py` 核对数据和检查点摘要，再将已完成实验的逐 epoch 历史上传。11 条本地记录均已上传到团队项目；无登录浏览器可见实验名、完成状态和指标。基线首次上传时 URL 接口调用出错，产生一条同名失败记录；上表引用重新上传且状态为“完成”的记录。重跑上传脚本会产生新记录，按需用 `--only` 指定单条。当前未用试运行配额、未做平台评测。PyTRiO 驱动、最终镜像和全队闭环整合属于队长范围。
+`experiments/upload_swanlab.py` 核对数据和检查点摘要，再将已完成实验的逐 epoch 历史上传。前两轮 11 条本地记录与第三轮 3 条记录均已上传到团队项目。基线首次上传时 URL 接口调用出错，产生一条同名失败记录；上表引用重新上传且状态为“完成”的记录。第三轮 Harness 入口记录首次上传时使用了旧日期命名，另有一条相同结果的重复记录；第三轮分析引用日期正确的记录。重跑上传脚本会产生新记录，按需用 `--only` 指定单条。当前未用试运行配额、未做平台评测。PyTRiO 驱动、最终镜像和全队闭环整合属于队长范围。
 
 ## 第二轮乙醛优化更新
 
-已完成六组后续实验：最佳整体 Macro-F1 **0.734448**、Accuracy **0.897106**、乙醛 F1 **0.052632**（109 条仅正确 3 条，仍需改进）。本页上方为第一轮历史记录；当前候选改为 `runs/acetaldehyde-v2/noise06/checkpoint.npz`，其 [公开 SwanLab 记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/ek60s3b7) 已完成。训练包身份、GitHub 参考、完整新台账和修改原因见 [第二轮分析](analysis/acetaldehyde-v2.md)。
+已完成六组后续实验：第二轮最佳整体 Macro-F1 **0.734448**、Accuracy **0.897106**、乙醛 F1 **0.052632**（109 条仅正确 3 条）。本页上方为第一轮历史记录；第二轮保留候选为 `runs/acetaldehyde-v2/noise06/checkpoint.npz`，其 [公开 SwanLab 记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/ek60s3b7) 已完成。训练包身份、GitHub 参考、完整新台账和修改原因见 [第二轮分析](analysis/acetaldehyde-v2.md)。
+
+## 第三轮乙醛校正更新
+
+针对乙醇与乙醛跨批次混淆，用训练批次拟合逐样本相对响应校正头。官方检查点 + 校正头的公开验证 Macro-F1 **0.928085**，按主指标最高；[公开记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/vlfechku)。`noise06` + 校正头的乙醛 F1 **0.981818**、Accuracy **0.980707**，二者更高；[公开记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/drt8bipv)。该方法不使用验证批次统计量拟合，但选择方法时看过同一公开验证集，存在选择偏差。[完整实验说明](analysis/acetaldehyde-v3.md)记录前后混淆矩阵、检查点摘要和复现路径。`--pair-head` 可从官方检查点经既有 Harness 训练命令启用；无需修改 Harness 或其他成员代码。

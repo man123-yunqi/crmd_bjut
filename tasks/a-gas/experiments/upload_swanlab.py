@@ -27,6 +27,7 @@ RUNS = (
     ("p30", "noise03", "仅训练期特征加噪 0.3 能改善跨批次鲁棒性", "gas-mlp_v1_noise03"),
     ("p30", "noise06", "仅对训练特征加噪能提高跨批次鲁棒性", "gas-mlp_v1_noise06"),
     ("p30", "noise10", "仅训练期特征加噪 1.0 能改善跨批次鲁棒性", "gas-mlp_v1_noise10"),
+    ("p30", "harness3", "Harness 命令从官方检查点续训三轮并拟合乙醛校正分支", "gas-pair-head_v2_harness3"),
 )
 
 
@@ -36,7 +37,8 @@ def digest(path: Path) -> str:
 
 def artifacts(name: str) -> tuple[Path, dict, list[dict]]:
     later = {"long", "fast", "noise01", "noise03", "noise06", "noise10"}
-    folder = TASK / "runs" / ("acetaldehyde-v2" if name in later else "member2-v1") / name
+    family = "acetaldehyde-v3" if name == "harness3" else "acetaldehyde-v2" if name in later else "member2-v1"
+    folder = TASK / "runs" / family / name
     report = json.loads((folder / "training.json").read_text(encoding="utf-8"))
     history = [json.loads(line) for line in (folder / "history.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
     if report["profile"] != "A" or not history:
@@ -56,7 +58,7 @@ def main() -> None:
     parser.add_argument("--workspace", default="crmd_bjut")
     parser.add_argument("--project", default="industrial-self-evolution")
     parser.add_argument("--member", default="member2")
-    parser.add_argument("--date", default="20261115", help="experiment date, YYYYMMDD")
+    parser.add_argument("--date", help="override experiment date, YYYYMMDD")
     parser.add_argument("--only", choices=[item[1] for item in RUNS])
     args = parser.parse_args()
 
@@ -66,7 +68,8 @@ def main() -> None:
     import swanlab
 
     for (stage, short, hypothesis, suffix), folder, report, history in prepared:
-        name = f"{args.date}_{args.member}_{stage}_{suffix}_s{report['seed']}"
+        date = args.date or ("20261116" if short == "harness3" else "20261115")
+        name = f"{date}_{args.member}_{stage}_{suffix}_s{report['seed']}"
         config = {
             "hypothesis": hypothesis,
             "record_kind": "retrospective upload of completed CPU run",

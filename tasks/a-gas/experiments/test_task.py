@@ -7,6 +7,7 @@ HERE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE))
 from baselines.model import Model
 from baselines.data import read_dataset
+from baselines.pair_head import fit_pair_head
 import numpy as np
 import adapter
 PACK=HERE.parents[1]/'竞赛训练包/cpu-a-guide-20261110-v1'
@@ -56,5 +57,44 @@ class TaskTests(unittest.TestCase):
             self.assertEqual(adapter.evaluate(result['checkpoint'],PACK/'public/validation.jsonl')['rows'],1244)
             with self.assertRaises(FileExistsError):
                 adapter.train(result['checkpoint'],{}, {'output_dir':result['output_dir']})
+
+    def test_pair_head_checkpoint_and_adapter(self):
+        model=Model.load(PACK/'checkpoint.npz')
+        train=read_dataset(PACK/'public/train.jsonl','classification',model.meta['classes'])
+        validation=read_dataset(PACK/'public/validation.jsonl','classification',model.meta['classes'],model.meta['paths'])
+        original=model.predict(validation['x'][:10])
+        model.meta['pair_head']=fit_pair_head(train['x'],train['y'],model.meta['classes'])
+        corrected=model.predict(validation['x'][:10])
+        np.testing.assert_array_equal(original[:,[1,2,4,5]],corrected[:,[1,2,4,5]])
+        np.testing.assert_allclose(corrected.sum(axis=1),1,rtol=0,atol=1e-14)
+        with tempfile.TemporaryDirectory() as tmp:
+            checkpoint=Path(tmp)/'checkpoint.npz';model.save(checkpoint)
+            loaded=Model.load(checkpoint)
+            np.testing.assert_array_equal(corrected,loaded.predict(validation['x'][:10]))
+            answer=adapter.predict(str(checkpoint),{'features':validation['x'][0].tolist()})
+            self.assertAlmostEqual(sum(item['score'] for item in answer['outputs']),1)
+            self.assertEqual(adapter.evaluate(str(checkpoint),PACK/'public/validation.jsonl')['rows'],1244)
+            continued=adapter.train(str(checkpoint),{'train':str(PACK/'public/train.jsonl'),
+                'validation':str(PACK/'public/validation.jsonl')},{'output_dir':str(Path(tmp)/'continued'),'epochs':1})
+            self.assertEqual(Model.load(continued['checkpoint']).meta['pair_head'],model.meta['pair_head'])
+            self.assertEqual(adapter.rollback(continued['checkpoint']),str(checkpoint.resolve()))
+
+    def test_pair_head_rejects_corrupted_metadata(self):
+        model=Model.load(PACK/'checkpoint.npz')
+        train=read_dataset(PACK/'public/train.jsonl','classification',model.meta['classes'])
+        model.meta['pair_head']=fit_pair_head(train['x'],train['y'],model.meta['classes'])
+        model.meta['pair_head']['coefficients'][0]=float('nan')
+        with self.assertRaises(ValueError):model.validate()
+
+    def test_adapter_can_fit_pair_head_from_official_checkpoint(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result=adapter.train(str(PACK/'checkpoint.npz'),{'train':str(PACK/'public/train.jsonl'),
+                'validation':str(PACK/'public/validation.jsonl')},
+                {'output_dir':str(Path(tmp)/'round'),'epochs':1,'pair_head':True})
+            model=Model.load(result['checkpoint'])
+            self.assertEqual(model.meta['pair_head']['source_counts'],[90,30])
+            self.assertEqual(adapter.rollback(result['checkpoint']),str((PACK/'checkpoint.npz').resolve()))
+            score=adapter.evaluate(result['checkpoint'],PACK/'public/validation.jsonl')['metrics']['macro_f1']
+            self.assertGreater(score,.8)
 
 if __name__=='__main__':unittest.main()

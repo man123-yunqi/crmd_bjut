@@ -7,6 +7,11 @@ import os
 from pathlib import Path
 import zipfile
 
+try:
+    from .pair_head import apply_pair_head, validate_pair_head
+except ImportError:
+    from pair_head import apply_pair_head, validate_pair_head
+
 _THREADS = int(os.environ.get("BASELINE_CPU_THREADS", "1"))
 if not 1 <= _THREADS <= 8:
     raise ValueError("BASELINE_CPU_THREADS must be between 1 and 8")
@@ -88,6 +93,10 @@ class Model:
         noise = m.get("input_noise", 0.0)
         if isinstance(noise, bool) or not isinstance(noise, (int, float)) or not math.isfinite(noise) or not 0 <= noise <= 3:
             raise ValueError("input_noise must be finite and in 0..3")
+        if "pair_head" in m:
+            if m["task"] != "classification":
+                raise ValueError("pair head requires classification")
+            validate_pair_head(m["pair_head"], classes)
 
     def normalized(self, x):
         if x.ndim != 2 or x.shape[1] != len(self.meta["paths"]) or not np.all(np.isfinite(x)):
@@ -173,7 +182,10 @@ class Model:
         if self.meta["task"] == "classification":
             logits -= logits.max(axis=1, keepdims=True)
             result = np.exp(logits)
-            return result / result.sum(axis=1, keepdims=True)
+            result /= result.sum(axis=1, keepdims=True)
+            if "pair_head" in self.meta:
+                result = apply_pair_head(self.meta["pair_head"], self.meta["classes"], x, result)
+            return result
         return np.maximum(0, logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"])
 
     def save(self, path):
