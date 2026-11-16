@@ -33,7 +33,7 @@
 | 3 | 11/16 | A | public | 0.00 | retrain_lower_lr | 接受：0.9188 → 0.9239 | accept | 同上 |
 | 4 | 11/16 | A | public | 0.00 | rollback | 回滚到 0.9188 | rollback | 同上 |
 | — | — | B | — | — | 等待成员 3 接入 log1p/asym/加宽 | — | 待定 | — |
-| — | — | C | — | — | 等待成员 4 补 baselines 后复现 | — | 待定 | — |
+| 1 | 11/16 | C | public | 0.00 | retrain_lower_lr（100 epoch，lr=0.001） | 接受：RMSE 52.87 → 51.07 | accept | `workdir/c-member/decisions.jsonl` |
 
 > 本页 A 的 PSI 为 0，是因为演示批次与参考批次相同，不代表真实漂移场景。
 > 真实漂移分析见 `tasks/a-gas/README.md` 与解析记录。

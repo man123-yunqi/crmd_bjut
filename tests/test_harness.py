@@ -50,6 +50,13 @@ class DriftTests(unittest.TestCase):
         self.assertGreater(report["max_psi"], 0.2)
         self.assertTrue(report["top_features"])
 
+    def test_constant_feature_does_not_fake_ks_drift(self) -> None:
+        dataset = synthetic_dataset()
+        dataset["x"][:, 0] = 1.0
+        stats = drift.reference_stats(dataset, "classification", CLASSES)
+        report = drift.compare(stats, synthetic_dataset() | {"x": dataset["x"].copy()}, self.config(), CLASSES)
+        self.assertLess(report["max_ks"], 0.05)
+
     def test_schema_change_is_flagged(self) -> None:
         dataset = synthetic_dataset()
         stats = drift.reference_stats(dataset, "classification", CLASSES)

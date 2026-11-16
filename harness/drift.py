@@ -16,7 +16,9 @@ EPS = 1e-6
 
 
 def _feature_stats(values: np.ndarray) -> dict[str, Any]:
-    quantiles = np.quantile(values, QUANTILE_GRID).tolist()
+    sorted_values = np.sort(values)
+    quantile_values = np.quantile(sorted_values, QUANTILE_GRID)
+    cdf = np.searchsorted(sorted_values, quantile_values, side="right") / sorted_values.size
     edges = np.unique(np.quantile(values, BIN_QUANTILES))
     if edges.size < 2:
         edges = np.asarray([], dtype=np.float64)
@@ -27,7 +29,8 @@ def _feature_stats(values: np.ndarray) -> dict[str, Any]:
     return {
         "mean": float(np.mean(values)),
         "std": float(np.std(values)),
-        "quantiles": quantiles,
+        "quantiles": quantile_values.tolist(),
+        "cdf": cdf.tolist(),
         "bin_edges": edges.tolist(),
         "bin_props": props,
     }
@@ -48,10 +51,13 @@ def reference_stats(dataset: dict[str, Any], task: str, classes: list[str]) -> d
         stats["label_props"] = {name: float(counts[i] / total) for i, name in enumerate(classes)}
     else:
         y = dataset["y"]
+        sorted_y = np.sort(y)
+        quantile_values = np.quantile(sorted_y, QUANTILE_GRID)
         stats["target"] = {
             "mean": float(np.mean(y)),
             "std": float(np.std(y)),
-            "quantiles": np.quantile(y, QUANTILE_GRID).tolist(),
+            "quantiles": quantile_values.tolist(),
+            "cdf": (np.searchsorted(sorted_y, quantile_values, side="right") / sorted_y.size).tolist(),
         }
     return stats
 
@@ -62,12 +68,27 @@ def _psi(observed: np.ndarray, reference: np.ndarray) -> float:
     return float(np.sum((p - q) * np.log(p / q)))
 
 
-def _approx_ks(sorted_values: np.ndarray, reference_quantiles: list[float]) -> float:
+def _approx_ks(
+    sorted_values: np.ndarray,
+    reference_quantiles: list[float],
+    reference_cdf: list[float] | None = None,
+) -> float:
     if sorted_values.size == 0:
         return 0.0
     ref = np.asarray(reference_quantiles, dtype=np.float64)
+    if ref.size == 0:
+        return 0.0
+    scale = max(1.0, float(np.max(np.abs(ref))))
+    if float(np.ptp(ref)) <= 1e-9 * scale:
+        # Constant or numerically flat feature: KS is not meaningful.
+        return 0.0
     empirical = np.searchsorted(sorted_values, ref, side="right") / sorted_values.size
-    return float(np.max(np.abs(empirical - QUANTILE_GRID)))
+    expected = (
+        np.asarray(reference_cdf, dtype=np.float64)
+        if reference_cdf is not None and len(reference_cdf) == ref.size
+        else QUANTILE_GRID
+    )
+    return float(np.max(np.abs(empirical - expected)))
 
 
 def compare(
@@ -95,7 +116,7 @@ def compare(
                 counts, _ = np.histogram(values, bins=np.concatenate(([-np.inf], edges, [np.inf])))
                 observed = counts / max(counts.sum(), 1)
             psi = _psi(observed, np.asarray(meta.get("bin_props", [1.0])))
-            ks = _approx_ks(np.sort(values), meta.get("quantiles", []))
+            ks = _approx_ks(np.sort(values), meta.get("quantiles", []), meta.get("cdf"))
             per_feature.append(
                 {
                     "index": index,
@@ -139,7 +160,7 @@ def compare(
         ref = stats["target"]
         std = max(float(ref.get("std", 0.0)), EPS)
         mean_shift = abs(float(np.mean(y)) - float(ref.get("mean", 0.0))) / std
-        ks = _approx_ks(np.sort(y), ref.get("quantiles", []))
+        ks = _approx_ks(np.sort(y), ref.get("quantiles", []), ref.get("cdf"))
         target_shift = {
             "mean_shift_std": float(mean_shift),
             "ks": float(ks),
