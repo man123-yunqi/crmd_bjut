@@ -2,6 +2,7 @@
 
 > 依据 11/15 晚到 11/16 上午的代码与 SwanLab 检查结果。
 > 成员按各自章节修改，完成后在群里回报，队长 18:00 统一验收。
+> A/C 整合后的补充要求见 [`followup-adjustments.md`](followup-adjustments.md)。
 
 ## 总览
 

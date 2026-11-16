@@ -15,6 +15,7 @@ SwanLab 实验记录与校赛提交材料。
 - 团队入门与群公告：[`docs/team-onboarding.md`](docs/team-onboarding.md)
 - 成员任务书（可直接转发）：[`docs/member-briefs.md`](docs/member-briefs.md)
 - 任务调整说明（11/16）：[`docs/task-adjustments.md`](docs/task-adjustments.md)
+- 第二轮调整说明（A/C）：[`docs/followup-adjustments.md`](docs/followup-adjustments.md)
 - 团队分工与协作规则：[`docs/team-workflow.md`](docs/team-workflow.md)
 - 今晚任务：[`docs/tonight-tasks.md`](docs/tonight-tasks.md)
 - 实验与配额台账：[`docs/ledger.md`](docs/ledger.md)
