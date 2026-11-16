@@ -41,6 +41,8 @@
 > 真实漂移分析见 `tasks/a-gas/README.md` 和 `tasks/c-engine/analysis/`。
 > A 在 4 核 8 GB、无网络容器内完成一次闭环约 6 秒。
 > C 在同样条件下跑 100 epoch 约 70 秒，产物约 171 KB。
+> A 的一次 LLM 诊断实测 887 tokens、42 秒；超时自动回退规则。
+> 决策记录的 `llm_usage` 字段记录模型、token、耗时和错误。
 
 要求：
 
