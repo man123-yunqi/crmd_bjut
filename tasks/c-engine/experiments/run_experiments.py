@@ -1,8 +1,9 @@
 """Task C experiments: hyper-parameter sweeps, asymmetric loss and error diagnostics.
 
-Everything runs from the sealed package checkpoint, uses only the public
-validation split for scoring, and respects the platform contract: same
-architecture, same feature schema, checkpoint in the official ZIP format.
+Everything runs from the sealed package checkpoint, trains on the public
+train split, scores only on the public validation split, and respects the
+platform contract: same architecture, same feature schema, checkpoint in the
+official ZIP format.
 
 Run from the repository root:
 
@@ -63,12 +64,19 @@ HIGH_RUL_WEIGHTS = (("w_highrul1_e100", 1.0), ("w_highrul3_e100", 3.0))
 GRADIENT_CLIP = 5.0
 
 
-def load_split(package: Path):
-    validation = package / "public" / "validation.jsonl"
-    if not validation.is_file():
-        raise FileNotFoundError(f"missing validation split: {validation}")
-    dataset = read_dataset(validation, "regression")
-    return dataset["ids"], dataset["x"], dataset["y"], nasa.read_metas(validation)
+def read_split(package: Path, split: str):
+    """Read one public split; the sealed package only ships train and validation."""
+    path = package / "public" / f"{split}.jsonl"
+    if not path.is_file():
+        raise FileNotFoundError(f"missing {split} split: {path}")
+    dataset = read_dataset(path, "regression")
+    return dataset["ids"], dataset["x"], dataset["y"]
+
+
+def load_validation(package: Path):
+    path = package / "public" / "validation.jsonl"
+    ids, x, y = read_split(package, "validation")
+    return ids, x, y, nasa.read_metas(path)
 
 
 def evaluate(model: Model, x, y, metas) -> dict:
@@ -177,8 +185,10 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     started = time.monotonic()
-    ids, x, y, metas = load_split(package)
-    yields = np.asarray([str(m.get("source_subset")) for m in metas])
+    train_ids, train_x, train_y = read_split(package, "train")
+    train_metas = nasa.read_metas(package / "public" / "train.jsonl")
+    train_yields = np.asarray([str(m.get("source_subset")) for m in train_metas])
+    ids, x, y, metas = load_validation(package)
     runs: dict[str, dict] = {}
     models: dict[str, Model] = {}
 
@@ -211,7 +221,7 @@ def main() -> int:
         model.meta["learning_rate"] = learning_rate
         if batch_size is not None:
             model.meta["batch_size"] = batch_size
-        model.fit(x, y, epochs)
+        model.fit(train_x, train_y, epochs)
         record(name, model)
 
     for alpha in ASYMMETRIC:
@@ -219,7 +229,7 @@ def main() -> int:
         if not wanted(name):
             continue
         model = Model.load(checkpoint)
-        fit_asymmetric(model, x, y, 15, alpha)
+        fit_asymmetric(model, train_x, train_y, 15, alpha)
         record(name, model)
 
     for name, beta in HIGH_RUL_WEIGHTS:
@@ -227,12 +237,12 @@ def main() -> int:
             continue
         model = Model.load(checkpoint)
         model.meta["learning_rate"] = 0.001
-        fit_weighted(model, x, y, 100, 1.0 + beta * (y >= 200))
+        fit_weighted(model, train_x, train_y, 100, 1.0 + beta * (train_y >= 200))
         record(name, model)
     if wanted("w_fd004x2_e100"):
         model = Model.load(checkpoint)
         model.meta["learning_rate"] = 0.001
-        fit_weighted(model, x, y, 100, np.where(yields == "FD004", 2.0, 1.0))
+        fit_weighted(model, train_x, train_y, 100, np.where(train_yields == "FD004", 2.0, 1.0))
         record("w_fd004x2_e100", model)
 
     candidates = {name: row for name, row in runs.items() if name != "baseline"}
@@ -242,7 +252,9 @@ def main() -> int:
     summary = {
         "package": str(package),
         "package_name": package.name,
+        "train_rows": int(len(train_y)),
         "validation_rows": int(len(y)),
+        "splits": {"train": "public/train.jsonl", "validation": "public/validation.jsonl"},
         "environment": {"python": platform.python_version(), "numpy": np.__version__},
         "baseline": runs["baseline"],
         "runs": runs,
