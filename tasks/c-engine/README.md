@@ -53,6 +53,72 @@ python3 scripts/check_adapter.py c-engine
 5. 对 RUL≥200 样本加权（权重 2）不再带来 NASA 收益（175,457，比普通长训更差），
    RMSE 退化到 52.184 → 该方向不成立，不采用。
 
+## 种子方差（2026-11-16；4 核 / 4 线程）
+
+对前两名配置各跑 3 个 seed（42/43/44，训练 `public/train`、评分 `public/validation`），
+完整表见 `analysis/seed-variance.md`（`results.md` 同步）：
+
+| 配置 | RMSE 均值 ± 标准差 | NASA 均值 ± 标准差 | 单次 RMSE |
+| --- | --- | --- | --- |
+| lr0.001_e100 | **51.391 ± 0.598** | 186,023 ± 36,998 | 51.074 / 51.018 / 52.080 |
+| lr0.001_e60_b64 | 51.498 ± 0.705 | 246,492 ± 153,808 | 51.282 / 52.286 / 50.926 |
+
+- 相对基线 52.869 的平均改善 **-1.478 循环**，种子标准差 0.598 ≈ 提升幅度的 40%；
+  最差 seed（52.080）仍优于基线，方向稳定，但不能宣称“每次都能跑到 51.07”。
+- 两个配置 RMSE 均值只差 0.11（< 种子标准差），RMSE 上不可区分；`e60_b64` 的 NASA 方差达 15 万，
+  只作对照、不作为上线依据。
+- 确定性：`lr0.001_e100` seed 42 连跑两次，参数 SHA-256 完全一致（计时 27.8s / 40.7s 只是机器负载差异）。
+
+## 配置取舍（RMSE 与 NASA）
+
+- **主推 100 epoch**：RMSE 51.074（-3.4%）、NASA 165k；平台主指标是 RMSE，最差分组也在门禁内。
+- 60 epoch + batch 64：seed 42 的 NASA 142,927 最好，但种子间 14.3 万–42.3 万剧烈波动，**只作对照**。
+- 200 epoch：RMSE 51.004 略优，但 FD003 出现「真实 88–130 → 预测 284–324」的高估，NASA 变差、风险高，
+  不上线。
+
+## Harness 闭环验证（2026-11-16）
+
+```bash
+python3 -m harness.cli init --config configs/harness-c.member.json --force
+python3 -m harness.cli run  --config configs/harness-c.member.json \
+  --batch <含 train.jsonl / validation.jsonl 的真实目录> --force-action retrain_lower_lr
+```
+
+输出：`action: retrain_lower_lr(epochs=100, learning_rate=0.001)`、`decision: accept`、
+candidate RMSE **51.0736** / MAE 36.6851、gate accepted（最差分组 `target:high` 仍在限内）、训练 32.8 s。
+`retrain`（profile 的 0.002）与 `retrain_lower_lr`（0.001）的分叉在 `harness/actions.py`，闭环须走后者。
+
+自动规则的缺口（需队长侧改，成员不动 `harness/`、`configs/`）：`harness/llm.py::rule_diagnosis`
+在“仅漂移、无劣化”时返回 `retrain`（lr=0.002），只有劣化超过阈值一半才走 `retrain_lower_lr`（0.001）。
+为了让 C 的闭环稳定用最优学习率，建议给 `retrain` 增加学习率覆盖：
+
+```json
+// configs/harness-c.member.json（队长改）
+"actions": {"retrain_epochs": 100, "more_epochs": 100, "lower_lr_factor": 0.5,
+            "retrain_learning_rate": 0.001}
+```
+
+```python
+# harness/actions.py（队长改）
+return {"name": canonical_name,
+        "epochs": int(settings.get("retrain_epochs", 3)),
+        "learning_rate": float(settings.get("retrain_learning_rate", base_lr))}
+```
+
+## 运行时间
+
+| 环境 | 配置 | 耗时 |
+| --- | --- | --- |
+| 4 核 / `BASELINE_CPU_THREADS=4` / `taskset -c 0-3` | lr=0.001 × 100 ep（113,089 行） | 25–28 秒 |
+| 4 核 / 同上 | 60 ep + batch 64 | 36–42 秒 |
+| 6 vCPU（VM） | 18 组全量复跑 | 331 秒 |
+| 6 vCPU（VM，Harness 闭环） | retrain_lower_lr 100 ep | 32.8 秒 |
+
+## 线程与确定性
+
+- 固定 `BASELINE_CPU_THREADS=4`（容器 4 核），同一配置连跑两次 RMSE 与参数 SHA-256 均一致。
+- 以上验证均走官方 `baselines` 训练入口，未改 `harness/`、`configs/`、`docs/`。
+
 ## NASA 分数实现
 
 `experiments/nasa.py`：

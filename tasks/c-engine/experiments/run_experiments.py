@@ -272,7 +272,11 @@ def main() -> int:
             f"{row['rmse']:.3f} | {row['mae']:.3f} | {row['nasa']:.0f} | "
             f"{row['over_rate']:.1%} | {delta:+.3f} |"
         )
-    (out / "results.md").write_text("\n".join(header) + "\n", encoding="utf-8")
+    results_text = "\n".join(header) + "\n"
+    seed_section = out / "seed-variance.md"
+    if seed_section.is_file():
+        results_text += "\n" + seed_section.read_text(encoding="utf-8")
+    (out / "results.md").write_text(results_text, encoding="utf-8")
 
     expected_y = np.asarray(y, dtype=np.float64)
     diagnostics = [
