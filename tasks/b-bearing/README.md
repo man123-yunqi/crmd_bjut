@@ -86,19 +86,36 @@ RUL 目标遵循官方训练包公开的 XJTU-SY 定义：对一根含 N 个连�
 2. 本任务的 RMSE 天花板接近"预测均值"水平（验证集标准差 465.5），因为单快照特征无法确定绝对剩余寿命；进一步压 RMSE 的边际收益有限。
 3. 若团队更看重**安全**（减少高估），可在 log1p 之上叠加非对称损失（asym=2），高估占比再降到 16.1%，代价 RMSE +2.3%。
 
-## 复现命令
+## 复现命令（标准入口，已集成进 baselines.train）
+
+改进已集成进 `baselines/train.py`（参数 `--hidden` / `--log1p` / `--asym` / `--weight-decay`），
+Harness 通过 `adapter.py` 直接调用，无需再走 `experiments/` 独立脚本。
 
 ```bash
 # 环境
 python -m pip install numpy==1.26.4
 
-# 加宽 + 权重迁移（24 -> 96）
-python experiments/migrate_widen.py --source checkpoint.npz \
-  --train public/train.jsonl --hidden 96 --output round-widen/checkpoint.npz
-
-# log1p + 非对称损失训练（每 epoch 保存验证最优）
-python experiments/train_log_asym.py --source round-widen/checkpoint.npz \
+# 对称 log1p（主推：RMSE 最低，实测 final 611.83 / best 585.60）
+python -m baselines.train --profile B \
+  --resume checkpoint.npz \
   --train public/train.jsonl --validation public/validation.jsonl \
-  --epochs 120 --learning-rate 0.001 --weight-decay 1e-3 --asym 2.0 \
-  --output round-final --stage-id log-asym
+  --hidden 96 --log1p --weight-decay 1e-3 \
+  --epochs 120 --output runs/check-sym
+
+# 叠加非对称损失（压低高估，RMSE 略升：final ~641 / best ~603）
+python -m baselines.train --profile B \
+  --resume checkpoint.npz \
+  --train public/train.jsonl --validation public/validation.jsonl \
+  --hidden 96 --log1p --asym 2.0 --weight-decay 1e-3 \
+  --epochs 120 --output runs/check-best
 ```
+
+> 不传任何新参数时，行为与官方一致（基线 RMSE 681.16 / MAE 563.11）。
+
+## 给队长的参数说明（11/16 集成）
+
+验收命令里 `--asym 2.0` 与「RMSE ≤ 620.8」存在冲突，需二选一：
+
+- **`620.8` 是对称 log1p（asym=1.0）的结果**；`--asym 2.0` 为了压低高估会牺牲 RMSE（final ~641 / best ~603）。
+- 若严格卡 620.8 → 用 `--asym 1.0`（或去掉 `--asym`），实测 final **611.83** / MAE 481.10，达标且有余量。
+- 若保留 `--asym 2.0` 的安全收益 → 需接受 RMSE ~640（高估占比更低，从 17.3% 降到 16.1%）。
