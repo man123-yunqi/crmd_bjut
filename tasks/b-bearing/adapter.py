@@ -38,7 +38,8 @@ def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[st
     """Continue training from ``previous_checkpoint``.
 
     train_batch: {"train": path_to_jsonl, "validation": path_to_jsonl}
-    config: {"output_dir", "epochs", "learning_rate", "stage_id", "label_provenance"}
+    config: {"output_dir", "epochs", "learning_rate", "stage_id", "label_provenance",
+             "hidden", "log1p", "asym", "weight_decay"}
     returns: {"checkpoint": path, "output_dir": path}
     """
     _require_baselines()
@@ -68,6 +69,14 @@ def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[st
         cmd += ["--learning-rate", repr(float(config["learning_rate"]))]
     if config.get("label_provenance"):
         cmd += ["--label-provenance", str(config["label_provenance"])]
+    if config.get("hidden") is not None:
+        cmd += ["--hidden", str(int(config["hidden"]))]
+    if config.get("log1p"):
+        cmd += ["--log1p"]
+    if config.get("asym") is not None:
+        cmd += ["--asym", repr(float(config["asym"]))]
+    if config.get("weight_decay") is not None:
+        cmd += ["--weight-decay", repr(float(config["weight_decay"]))]
     subprocess.run(cmd, cwd=_HERE, check=True)
 
     checkpoint = output / "checkpoint.npz"
