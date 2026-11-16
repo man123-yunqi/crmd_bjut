@@ -63,10 +63,12 @@
 
 | 时间 | 状态 | 配额 |
 | --- | --- | --- |
-| 2026-11-16 21:17:06 | 准备中（已进入队列） | 1 / 10，剩余 9 |
+| 2026-11-16 21:17:06 | **运行失败（platform）** | 1 / 10，剩余 9 |
 
+- 运行 ID：`5a80bc27f78ace328793f34f1f09ee9c`
 - 运行类型：试运行，不计分
-- 监控脚本：`scripts/platform_wait_trial.py`
+- 报告：未生成
+- 失败详情：见 [`trial-failure-report.md`](trial-failure-report.md)
 - 运行页：`https://rsi-index.115.zone/#runs`
 
 ```bash
