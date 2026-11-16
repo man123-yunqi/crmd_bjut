@@ -11,6 +11,7 @@ SwanLab 实验记录与校赛提交材料。
 - 平台提交草稿：[`docs/platform-submission-draft.md`](docs/platform-submission-draft.md)
 - 技术报告草稿：[`docs/technical-report.md`](docs/technical-report.md)
 - 演示视频脚本：[`docs/demo-video-script.md`](docs/demo-video-script.md)
+- 11/21 现场演示清单：[`docs/onsite-demo.md`](docs/onsite-demo.md)
 - SwanLab 记录指南：[`docs/swanlab-guide.md`](docs/swanlab-guide.md)
 - 任务与工具总览：[`docs/overview.md`](docs/overview.md)
 - 团队入门与群公告：[`docs/team-onboarding.md`](docs/team-onboarding.md)
