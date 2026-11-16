@@ -48,13 +48,32 @@ def main() -> int:
             except Exception:  # noqa: BLE001
                 pass
 
-        page.locator("input[name=archive]").set_input_files(str(IMAGE))
+        # Playwright refuses >50 MB transfers over CDP; DOM.setFileInputFiles
+        # makes the local browser read the file directly.
+        cdp = page.context.new_cdp_session(page)
+        cdp.send("DOM.enable")
+        document = cdp.send("DOM.getDocument")
+        node = cdp.send(
+            "DOM.querySelector",
+            {"nodeId": document["root"]["nodeId"], "selector": "input[name=archive]"},
+        )
+        if not node.get("nodeId"):
+            print("file input not found")
+            return 4
+        cdp.send("DOM.setFileInputFiles", {"files": [str(IMAGE)], "nodeId": node["nodeId"]})
         page.wait_for_timeout(1000)
-        upload = page.locator("button:has-text('上传镜像')")
-        if upload.count() == 0:
+        clicked = page.evaluate(
+            """() => {
+                const button = [...document.querySelectorAll('button')]
+                    .find(b => b.innerText.includes('上传镜像'));
+                if (!button) return false;
+                button.click();
+                return true;
+            }"""
+        )
+        if not clicked:
             print("upload button not found")
             return 4
-        upload.first.click()
         print("upload started:", IMAGE.name, f"{IMAGE.stat().st_size / 1024 / 1024:.1f} MiB")
 
         last = ""
