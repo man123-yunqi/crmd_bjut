@@ -41,7 +41,9 @@
 
 ## 剩余动作
 
-1. 联系管理员确认 `contest.harness.workspace.v2` 协议和平台故障处理
+详见 [`next-actions.md`](next-actions.md)。
+
+1. 联系管理员确认 `contest.harness.workspace.v2` 协议、任务 B 类型和平台故障处理
 2. 按协议调整容器入口/挂载路径后再申请重跑
 3. 试运行通过后，决定是否「选为正式版本」并做正式评测
 3. 11/18 上午发送邮件、填写在线收集表
