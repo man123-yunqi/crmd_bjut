@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from typing import Any
@@ -95,6 +96,7 @@ def call(config: dict[str, Any], evidence: dict[str, Any]) -> tuple[dict[str, An
     )
     timeout = float(settings.get("timeout", 90))
     attempts = int(settings.get("retries", 2))
+    started = time.monotonic()
     data = None
     last_error = None
     for attempt in range(max(1, attempts)):
@@ -125,6 +127,9 @@ def call(config: dict[str, Any], evidence: dict[str, Any]) -> tuple[dict[str, An
     if validated is None:
         return None, "recommended_action outside whitelist"
     validated["source"] = "llm"
+    validated["model"] = body["model"]
+    validated["usage"] = data.get("usage") or {}
+    validated["elapsed_seconds"] = round(time.monotonic() - started, 3)
     return validated, None
 
 

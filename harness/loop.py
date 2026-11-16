@@ -164,6 +164,20 @@ def run_cycle(
         diagnosis = llm.rule_diagnosis(config, drift_report, worsening, previous is not None)
         diagnosis["llm_error"] = llm_error
 
+    usage = diagnosis.get("usage") or {}
+    usage_details = usage.get("completion_tokens_details") or {}
+    llm_usage = {
+        "used": diagnosis.get("source") == "llm",
+        "calls": 1 if diagnosis.get("source") == "llm" else 0,
+        "model": diagnosis.get("model"),
+        "prompt_tokens": usage.get("prompt_tokens"),
+        "completion_tokens": usage.get("completion_tokens"),
+        "reasoning_tokens": usage_details.get("reasoning_tokens"),
+        "total_tokens": usage.get("total_tokens"),
+        "elapsed_seconds": diagnosis.get("elapsed_seconds"),
+        "error": diagnosis.get("llm_error") or llm_error,
+    }
+
     # Step 3: whitelist the action; apply the deterministic safety rule.
     safety_override = False
     forced = actions.canonical(force_action) if force_action else None
@@ -272,6 +286,7 @@ def run_cycle(
         "performance_worsening": worsening,
         "drift": drift_report,
         "diagnosis": diagnosis,
+        "llm_usage": llm_usage,
         "pair_head": pair_head,
         "safety_override": safety_override,
         "action": action,

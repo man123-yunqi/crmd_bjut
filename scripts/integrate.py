@@ -502,6 +502,9 @@ def package(team: str, captain: str) -> Path:
     report = ROOT / "docs" / "technical-report.md"
     if report.is_file():
         shutil.copy2(report, folders["attach"] / "技术报告草稿.md")
+    compliance = ROOT / "docs" / "open-source-compliance.md"
+    if compliance.is_file():
+        shutil.copy2(compliance, folders["attach"] / "开源合规说明.md")
 
     for task in ("a", "b", "c"):
         source = EVIDENCE / f"validation-{task}.json"
