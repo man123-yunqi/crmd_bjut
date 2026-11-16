@@ -30,7 +30,10 @@ def build(config: dict[str, Any], name: str) -> dict[str, Any]:
         raise ValueError(f"action outside whitelist: {name!r}")
 
     settings = config.get("actions") or {}
-    base_lr = float(profile_config(config).get("learning_rate", 0.001))
+    override_lr = settings.get("learning_rate")
+    base_lr = float(
+        override_lr if override_lr is not None else profile_config(config).get("learning_rate", 0.001)
+    )
 
     if canonical_name == "keep":
         return {"name": "keep"}

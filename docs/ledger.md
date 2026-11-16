@@ -32,7 +32,9 @@
 | 2 | 11/16 | A | public | 0.00 | keep（LLM 诊断） | 保持当前模型 | keep | 同上 |
 | 3 | 11/16 | A | public | 0.00 | retrain_lower_lr | 接受：0.9188 → 0.9239 | accept | 同上 |
 | 4 | 11/16 | A | public | 0.00 | rollback | 回滚到 0.9188 | rollback | 同上 |
-| — | — | B | — | — | 等待成员 3 接入 log1p/asym/加宽 | — | 待定 | — |
+| 1 | 11/16 | B | public | 0.00 | retrain（hidden=96，log1p，120 epoch，lr=0.001） | 接受：RMSE 681.16 → 648.03 | accept | `workdir/b-member/decisions.jsonl` |
+| 2 | 11/16 | B | public | 0.00 | retrain（同上） | 接受：648.03 → 608.66 | accept | 同上 |
+| 3 | 11/16 | B | public | 0.00 | keep（LLM 诊断） | 保持当前模型 | keep | 同上 |
 | 1 | 11/16 | C | public | 0.00 | retrain_lower_lr（100 epoch，lr=0.001） | 接受：RMSE 52.87 → 51.07 | accept | `workdir/c-member/decisions.jsonl` |
 | 2 | 11/16 | C | public | 0.00 | keep（LLM 超时，规则兜底） | 保持当前模型 | keep | 同上 |
 | 3 | 11/16 | C | public | 0.00 | retrain（lr=0.002，100 epoch） | 拒绝：+0.38% < 1% | reject | 同上 |
@@ -40,7 +42,9 @@
 > 本页 A/C 的 PSI 为 0，是因为演示批次与参考批次相同，不代表真实漂移场景。
 > 真实漂移分析见 `tasks/a-gas/README.md` 和 `tasks/c-engine/analysis/`。
 > A 在 4 核 8 GB、无网络容器内完成一次闭环约 6 秒。
-> C 在同样条件下跑 100 epoch 约 70 秒，产物约 171 KB。
+> B 在同样条件下约 14 秒，C 约 70 秒。
+> B 选择方案 1：去掉 `--asym`，优先 RMSE（608.66 / 475.65），
+> 保留 log1p 带来的高估率下降（32% → 17%）。
 > A 的一次 LLM 诊断实测 887 tokens、42 秒；超时自动回退规则。
 > 决策记录的 `llm_usage` 字段记录模型、token、耗时和错误。
 

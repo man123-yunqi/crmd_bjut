@@ -91,8 +91,13 @@
 ### B 轴承 RUL
 
 - 基线：RMSE 681.16，MAE 563.11
-- 改进：等待成员 3 将 log1p/非对称损失/加宽接入标准训练入口
-- 已知结果：log1p 目标可把 RMSE 降到约 620.8，高估率从 32% 降到 17%
+- 集成配置（方案 1）：hidden=96、log1p 目标、weight_decay=0.001、
+  lr=0.001、120 epoch；**不使用非对称损失**
+- 第一轮（官方检查点）：RMSE **648.03**，MAE **510.54**
+- 第二轮续训：RMSE **608.66**，MAE **475.65**
+- 高估占比：32% → 17%；选择方案 1 的原因是 RMSE 优先，
+  加入 asym=2 会把 RMSE 抬到约 640，只换回 1.2 个百分点的高估率
+- 已知局限：单 seed、公开验证集选择，存在选择偏差；隐藏测试未知
 
 ### C 发动机 RUL
 
@@ -112,8 +117,9 @@
   0.9281 当成隐藏测试预期。
 - C：3 个种子 RMSE 标准差约 0.6，约为提升幅度（1.48 循环）的 40%；
   报告使用均值 ± 标准差，不宣称每次都能达到 51.07。
-- B：集成后再补。
-- 隐藏测试与私有 B 包表现未知，本地公开验证结果不作为正式成绩。
+- B：两轮续训到 608.66，但只用了单 seed，且方案选择看过公开验证集；
+  报告给出两轮结果和选择理由，不把 608.66 当成隐藏测试预期。
+- 隐藏测试与私有评测包表现未知，本地公开验证结果不作为正式成绩。
 
 ## 6. 实验记录与复现
 
@@ -122,7 +128,7 @@
 - SwanLab 项目：`industrial-self-evolution`，工作区 `crmd_bjut`
 - 公开记录：
   - A：https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/vlfechku
-  - B：待成员 3 集成后补
+  - B：https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/j8hslv35
   - C：https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/uzrlhxse
 - 复现命令：
 
@@ -136,7 +142,7 @@ python -m harness.cli run  --config configs/harness-a.member.json --batch <批�
 
 - 4 核 8 GB、无 GPU、无外网下完成完整闭环。
 - 镜像 278 MB，`docker save` 归档 62 MiB，不含数据与权重。
-- A 在 4 核 8 GB 容器内完成一次闭环约 6 秒；C 约 70 秒。
+- A 在 4 核 8 GB 容器内完成一次闭环约 6 秒；B 约 14 秒；C 约 70 秒。
 - C 本地 4 核训练 100 epoch 约 25–28 秒，容器含启动/评估约 70 秒。
 - 27B 诊断约 1.7 秒/次；4B 在拥塞时可达数百秒，因此默认 27B。
 - token 使用：单次诊断约数百 token，按需启用，失败自动回退规则。

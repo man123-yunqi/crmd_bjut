@@ -34,13 +34,13 @@
 | 任务 | 基线 | 当前候选 | 备注 |
 | --- | --- | --- | --- |
 | A 气体识别 | Macro-F1 0.7140 | 0.9188–0.9281 | pair-head 有选择偏差，报告区间 |
-| B 轴承 RUL | RMSE 681.16 | 待集成 | 等成员 3 接入 log1p/asym/加宽 |
+| B 轴承 RUL | RMSE 681.16 | 608.66（两轮续训） | hidden=96 + log1p + weight_decay=0.001，lr=0.001，120 epoch；不再加 asym |
 | C 发动机 RUL | RMSE 52.8686 | 51.0736 单次；51.3905 ± 0.5981（3 seed） | 主推 lr=0.001、100 epoch |
 
 ## 公开实验记录
 
 - A：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/vlfechku>
-- B：待补
+- B：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/j8hslv35>
 - C：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/uzrlhxse>
 - 团队项目：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution>
 
