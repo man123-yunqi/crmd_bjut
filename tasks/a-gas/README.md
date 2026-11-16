@@ -11,6 +11,7 @@
 仓库根目录执行（输出目录必须不存在）：
 
 ```sh
+export BASELINE_CPU_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 python3 tasks/a-gas/experiments/run_experiments.py --package 竞赛训练包/cpu-a-guide-20261110-v1 --output tasks/a-gas/runs/member2-v1
 python3 tasks/a-gas/experiments/refine_acetaldehyde.py --output tasks/a-gas/runs/acetaldehyde-v2
 python3 tasks/a-gas/experiments/train_pair_head.py --output tasks/a-gas/runs/acetaldehyde-v3/pair_head
@@ -106,3 +107,11 @@ seed=42、batch_size=128，Adam，128→32 tanh→6 softmax。仅训练集参与
 ## 第三轮乙醛校正更新
 
 针对乙醇与乙醛跨批次混淆，用训练批次拟合逐样本相对响应校正头。官方检查点 + 校正头的公开验证 Macro-F1 **0.928085**，按主指标最高；[公开记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/vlfechku)。`noise06` + 校正头的乙醛 F1 **0.981818**、Accuracy **0.980707**，二者更高；[公开记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/drt8bipv)。该方法不使用验证批次统计量拟合，但选择方法时看过同一公开验证集，存在选择偏差。[完整实验说明](analysis/acetaldehyde-v3.md)记录前后混淆矩阵、检查点摘要和复现路径。`--pair-head` 可从官方检查点经既有 Harness 训练命令启用；无需修改 Harness 或其他成员代码。
+
+## Pair-head 稳健性与使用边界
+
+假设是乙醇与乙醛的**相对传感器响应**在漂移后仍可分。新增[稳健性报告](analysis/pair-head-robustness.md)包含训练批次内五折、四组 ±1%/±5% 输入扰动、两种父检查点续训及两次独立重跑。五折源批次 Macro-F1 加头前后均为 0.939741，说明同批次实验没有证明跨批次泛化；公开验证集选方法存在选择偏差，隐藏测试未知。
+
+建议只在训练批次乙醇和乙醛各不少于 20 条，且**不参与拟合**的历史有标签批次乙醛 support 不少于 20、乙醛误判乙醇比例不少于 10% 时考虑启用；候选还须使历史 Macro-F1 至少提高 0.005、乙醛 F1 不下降。条件不足、预测无效或指标不达门禁时拒绝候选，从未带头的上一个接受检查点普通续训或回滚。当前队长配置固定传入 `--pair-head`，上述条件尚不是自动门禁，需要队长侧实现；成员 2 未改公共配置。
+
+公开验证的 Toluene support **只有 5**，其 F1 对单个样本敏感，不宜把它当作稳定的最差分组指标。建议队长门禁忽略 `support < 20` 的分组，并保留该小样本风险的报告。已带头的检查点普通续训会保留原头；若需完全取消头，必须回滚到未带头父检查点。

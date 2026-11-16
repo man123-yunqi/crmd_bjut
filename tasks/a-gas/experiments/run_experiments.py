@@ -2,9 +2,15 @@
 import argparse
 import hashlib
 import json
+import os
 import platform
 import sys
 from pathlib import Path
+
+os.environ["BASELINE_CPU_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
 
 HERE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))

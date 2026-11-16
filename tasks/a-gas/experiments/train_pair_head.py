@@ -7,8 +7,14 @@ read after the checkpoint is saved and is used solely for a reported score.
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
+
+os.environ["BASELINE_CPU_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
 
 import numpy as np
 

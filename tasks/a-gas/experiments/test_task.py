@@ -1,8 +1,13 @@
 import importlib.util
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+os.environ['BASELINE_CPU_THREADS']='1'
+os.environ['OPENBLAS_NUM_THREADS']='1'
+os.environ['OMP_NUM_THREADS']='1'
+os.environ['MKL_NUM_THREADS']='1'
 HERE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE))
 from baselines.model import Model
@@ -96,5 +101,30 @@ class TaskTests(unittest.TestCase):
             self.assertEqual(adapter.rollback(result['checkpoint']),str((PACK/'checkpoint.npz').resolve()))
             score=adapter.evaluate(result['checkpoint'],PACK/'public/validation.jsonl')['metrics']['macro_f1']
             self.assertGreater(score,.8)
+
+    def test_pair_head_from_plain_continuation_and_again(self):
+        batch={'train':str(PACK/'public/train.jsonl'),
+               'validation':str(PACK/'public/validation.jsonl')}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            ordinary=adapter.train(str(PACK/'checkpoint.npz'),batch,
+                                   {'output_dir':str(root/'ordinary'),'epochs':1})
+            first=adapter.train(ordinary['checkpoint'],batch,
+                                {'output_dir':str(root/'pair_first'),'epochs':1,'pair_head':True})
+            first_model=Model.load(first['checkpoint'])
+            self.assertEqual(first_model.meta['pair_head']['source_counts'],[90,30])
+            ordinary_score=adapter.evaluate(ordinary['checkpoint'],batch['validation'])['metrics']['macro_f1']
+            first_score=adapter.evaluate(first['checkpoint'],batch['validation'])['metrics']['macro_f1']
+            self.assertGreater(first_score,ordinary_score+.005)
+            second=adapter.train(first['checkpoint'],batch,
+                                 {'output_dir':str(root/'pair_again'),'epochs':1,'pair_head':True})
+            second_model=Model.load(second['checkpoint'])
+            self.assertEqual(second_model.meta['pair_head'],first_model.meta['pair_head'])
+            second_score=adapter.evaluate(second['checkpoint'],batch['validation'])['metrics']['macro_f1']
+            self.assertGreaterEqual(second_score,first_score-.02)
+            self.assertEqual(adapter.rollback(second['checkpoint']),str(Path(first['checkpoint']).resolve()))
+            validation=read_dataset(batch['validation'],'classification',second_model.meta['classes'],second_model.meta['paths'])
+            answer=adapter.predict(second['checkpoint'],{'features':validation['x'][0].tolist()})
+            self.assertAlmostEqual(sum(item['score'] for item in answer['outputs']),1)
 
 if __name__=='__main__':unittest.main()
