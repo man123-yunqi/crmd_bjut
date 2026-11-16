@@ -8,7 +8,7 @@
     "train": "../../竞赛训练包/cpu-a-guide-20261110-v1/public/train.jsonl",
     "validation": "../../竞赛训练包/cpu-a-guide-20261110-v1/public/validation.jsonl"
   },
-  "extra_train_args": [],
+  "extra_train_args": ["--pair-head"],
   "drift": {
     "psi_threshold": 0.2,
     "ks_threshold": 0.2,
