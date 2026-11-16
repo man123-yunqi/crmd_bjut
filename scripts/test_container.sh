@@ -9,6 +9,8 @@ ROOT="$(pwd)"
 IMAGE="${IMAGE:-aiplus-harness:dev}"
 PKG="${PKG:-竞赛训练包/cpu-a-guide-20261110-v1}"
 OUT="${OUT:-.tmp-tests/container-test}"
+TASK="${TASK:-A}"
+ACTION="${ACTION:-retrain}"
 
 PKG_ABS="$ROOT/$PKG"
 OUT_ABS="$ROOT/$OUT"
@@ -43,11 +45,11 @@ COMMON=(
   -v "$OUT_ABS/batch:/workspace/batch:ro"
   -v "$OUT_ABS/output:/workspace/output"
   -v "$OUT_ABS/state:/workspace/state"
-  -e TASK=A
+  -e TASK="$TASK"
 )
 
-echo "[i] running one closed-loop cycle"
-docker run "${COMMON[@]}" -e FORCE_ACTION=retrain "$IMAGE" run
+echo "[i] running one closed-loop cycle (TASK=$TASK, action=$ACTION)"
+docker run "${COMMON[@]}" -e FORCE_ACTION="$ACTION" "$IMAGE" run
 
 echo "[i] running prediction"
 docker run "${COMMON[@]}" "$IMAGE" predict

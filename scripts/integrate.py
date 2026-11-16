@@ -375,6 +375,16 @@ Harness 接收批次数据，完成漂移检测、原因诊断、实验优化、
 每条决策记录包含：读取的历史、检测到的漂移、选择的动作、候选模型结果、
 门禁结论以及接受/拒绝/回滚依据。
 
+### 3.1 结果解读与不确定性
+
+- **A**：公开验证 Macro-F1 0.7140 → 0.9281（pair-head），Harness 候选
+  0.9188–0.9239。同批次五折验证中 pair-head 未改变任何一折，公开增益
+  可能依赖特定漂移方向；报告同时给出区间，不把 0.9281 当成隐藏测试预期。
+- **C**：RMSE 52.8686 → 51.3905 ± 0.5981（3 seeds），单次最好 51.0736。
+  种子标准差约为提升幅度的 40%，报告使用均值 ± 标准差。
+- **B**：等待成员代码接入标准训练入口后补。
+- 隐藏测试与私有包表现未知，本地公开验证结果不作为正式成绩。
+
 ## 4. 资源与合规
 
 - 评测环境：Linux、4 核 CPU、8 GB 内存、无 GPU、无外网。
@@ -489,6 +499,9 @@ def package(team: str, captain: str) -> Path:
     (folders["run"] / "运行说明.md").write_text(_run_doc(team), encoding="utf-8")
     (folders["attach"] / "SwanLab链接.md").write_text(_swanlab_doc(), encoding="utf-8")
     (folders["attach"] / "合规声明.md").write_text(_compliance_doc(), encoding="utf-8")
+    report = ROOT / "docs" / "technical-report.md"
+    if report.is_file():
+        shutil.copy2(report, folders["attach"] / "技术报告草稿.md")
 
     for task in ("a", "b", "c"):
         source = EVIDENCE / f"validation-{task}.json"

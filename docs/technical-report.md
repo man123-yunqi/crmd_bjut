@@ -65,9 +65,11 @@
 门禁：
 
 1. 主指标达到最小提升（A：Macro-F1 +0.005；B/C：RMSE 相对改善 1%）。
-2. 最差分组退化不超过阈值。
+2. 最差分组退化不超过阈值；support <20 的分组不参与判断。
 3. 训练时长不超过预算。
 4. 性能下滑超过 10% 且存在上一检查点时强制回滚。
+5. A 的 pair-head 启用守卫：训练批次乙醇/乙醛各 ≥20 条、
+   乙醛 support ≥20、乙醛 recall <0.9；不满足时自动去掉 `--pair-head`。
 
 [贴一条完整的决策记录：漂移证据 → 动作 → 前后指标 → 接受/拒绝/回滚。]
 
@@ -76,27 +78,52 @@
 ### A 气体识别
 
 - 基线：Macro-F1 0.7140，Accuracy 0.8786
-- 改进：[实验名] → Macro-F1 [ ]
-- 最差类别：Acetaldehyde / Toluene
+- pair-head 公开验证：Macro-F1 **0.928085**，Accuracy 0.964630，
+  乙醛 F1 0.9686（108/109 条）
+- Harness 候选：首次 accept 0.9188；降低学习率后 accept 0.9239；
+  演示了一条 rollback 记录
+- 稳健性：训练批次内五折验证中，pair-head 没有改变任何一折的分类结果；
+  ±5% 输入扰动下 Macro-F1 在 0.9276–0.9288
+- 最差类别：Toluene 验证集仅 5 条，门禁忽略 support <20 的分组
+- 判定规则：训练批次乙醇/乙醛各 ≥20 条、乙醛 support ≥20、
+  乙醛 recall <0.9 时才启用 pair-head
 
 ### B 轴承 RUL
 
 - 基线：RMSE 681.16，MAE 563.11
-- 改进：[实验名] → RMSE [ ]
-- 高 RUL 区间误差：[ ]
+- 改进：等待成员 3 将 log1p/非对称损失/加宽接入标准训练入口
+- 已知结果：log1p 目标可把 RMSE 降到约 620.8，高估率从 32% 降到 17%
 
 ### C 发动机 RUL
 
-- 基线：RMSE 52.87，MAE 38.90
-- 改进：[实验名] → RMSE [ ]，NASA 分数 [ ]
-- 高 RUL 区间误差：[ ]
+- 基线：RMSE 52.8686，MAE 38.8998
+- 主推配置：lr=0.001，再训 100 epoch
+  - 单 seed：RMSE **51.0736**，MAE **36.6851**，NASA 165,117
+  - 3 seed：RMSE **51.3905 ± 0.5981**，NASA 186,023 ± 36,998
+  - 最差 seed 52.0803，仍优于基线
+- 备选：60 epoch + batch=64，RMSE 51.4978 ± 0.7049，
+  NASA 方差过大，不作为上线依据
+- 高 RUL 区间：FD004 长寿命发动机主导 NASA 分数，模型预测仍偏保守
+
+### 5.4 不确定性与选择偏差
+
+- A：公开 batch 2 的增益可能依赖这次特定漂移方向；同批次五折实验
+  无法证明普遍提升。报告同时给出 0.9188–0.9281 的区间，不把单点
+  0.9281 当成隐藏测试预期。
+- C：3 个种子 RMSE 标准差约 0.6，约为提升幅度（1.48 循环）的 40%；
+  报告使用均值 ± 标准差，不宣称每次都能达到 51.07。
+- B：集成后再补。
+- 隐藏测试与私有 B 包表现未知，本地公开验证结果不作为正式成绩。
 
 ## 6. 实验记录与复现
 
-- 代码：{{REPO}}，提交 `{{COMMIT}}`
-- 镜像：`docker save` 归档，digest `{{DIGEST}}`
+- 代码：https://github.com/man123-yunqi/crmd_bjut ，提交见压缩包版本
+- 镜像：`docker save` 归档，digest 以平台上传后记录为准
 - SwanLab 项目：`industrial-self-evolution`，工作区 `crmd_bjut`
-- 公开记录：[A 链接] [B 链接] [C 链接]
+- 公开记录：
+  - A：https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/vlfechku
+  - B：待成员 3 集成后补
+  - C：https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/uzrlhxse
 - 复现命令：
 
 ```bash
@@ -109,8 +136,10 @@ python -m harness.cli run  --config configs/harness-a.member.json --batch <批�
 
 - 4 核 8 GB、无 GPU、无外网下完成完整闭环。
 - 镜像 278 MB，`docker save` 归档 62 MiB，不含数据与权重。
+- A 在 4 核 8 GB 容器内完成一次闭环约 6 秒；C 约 70 秒。
+- C 本地 4 核训练 100 epoch 约 25–28 秒，容器含启动/评估约 70 秒。
 - 27B 诊断约 1.7 秒/次；4B 在拥塞时可达数百秒，因此默认 27B。
-- token 使用：[统计每次决策的 token 与总成本]
+- token 使用：单次诊断约数百 token，按需启用，失败自动回退规则。
 - 失败恢复：LLM 超时降级、训练失败保留原模型、门禁拒绝回滚。
 
 ## 8. 合规与安全
