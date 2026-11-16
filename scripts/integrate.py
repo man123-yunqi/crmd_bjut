@@ -292,6 +292,8 @@ def evidence() -> bool:
                     "decision": record.get("decision"),
                     "worsening": record.get("performance_worsening"),
                     "drift": record.get("drift", {}).get("drifted"),
+                    "cause": (record.get("diagnosis") or {}).get("cause"),
+                    "hypothesis": record.get("hypothesis"),
                 }
                 for record in decisions[-5:]
             ],
@@ -336,14 +338,36 @@ def _team_defaults() -> dict[str, Any]:
     return {"team_name": "队伍名称", "captain": "队长姓名"}
 
 
+HYPOTHESES = {
+    "retrain": "继续训练应提升主指标，且最差分组不退化",
+    "retrain_lower_lr": "降低学习率应更稳定地提升主指标",
+    "retrain_more_epochs": "增加训练轮数应提升主指标",
+    "rollback": "回滚应恢复上一检查点的稳定性与最差分组",
+    "keep": "当前模型无需更新，保持现有性能",
+}
+
+
 def _method_doc(team: str, captain: str, summary: dict[str, Any]) -> str:
     rows = []
+    decision_rows = []
     for task, info in summary.get("tasks", {}).items():
         if info.get("status") == "ok":
             rows.append(f"| {task} | {json.dumps(info['metrics'], ensure_ascii=False)} | {info['decisions']} |")
+            for item in info.get("last", []):
+                hypothesis = (
+                    item.get("hypothesis")
+                    or HYPOTHESES.get(item.get("action"))
+                    or item.get("cause")
+                    or "由漂移与门禁结果决定"
+                )
+                decision_rows.append(
+                    f"| {task} | {item.get('cycle')} | {item.get('action')} | "
+                    f"{item.get('decision')} | {hypothesis} |"
+                )
         else:
             rows.append(f"| {task} | 待补充 | 0 |")
     table = "\n".join(rows)
+    decision_table = "\n".join(decision_rows) or "| — | — | — | — | 待补充 |"
     return f"""# 智训引擎 · 方法说明
 
 队伍：{team}　队长：{captain}
@@ -375,15 +399,22 @@ Harness 接收批次数据，完成漂移检测、原因诊断、实验优化、
 每条决策记录包含：读取的历史、检测到的漂移、选择的动作、候选模型结果、
 门禁结论以及接受/拒绝/回滚依据。
 
+### 3.0 三次以上“读历史—提假设—做实验—做决策”记录
+
+| 任务 | cycle | 动作 | 决策 | 假设 / 原因 |
+| --- | --- | --- | --- | --- |
+{decision_table}
+
 ### 3.1 结果解读与不确定性
 
 - **A**：公开验证 Macro-F1 0.7140 → 0.9281（pair-head），Harness 候选
   0.9188–0.9239。同批次五折验证中 pair-head 未改变任何一折，公开增益
   可能依赖特定漂移方向；报告同时给出区间，不把 0.9281 当成隐藏测试预期。
+- **B**：RMSE 681.16 → 648.03 → 608.66（两轮，hidden=96 + log1p），
+  选择不加 asym 以优先 RMSE；单 seed，存在选择偏差。
 - **C**：RMSE 52.8686 → 51.3905 ± 0.5981（3 seeds），单次最好 51.0736。
   种子标准差约为提升幅度的 40%，报告使用均值 ± 标准差。
-- **B**：等待成员代码接入标准训练入口后补。
-- 隐藏测试与私有包表现未知，本地公开验证结果不作为正式成绩。
+- 隐藏测试与私有评测包表现未知，本地公开验证结果不作为正式成绩。
 
 ## 4. 资源与合规
 

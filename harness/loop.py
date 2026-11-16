@@ -313,6 +313,10 @@ def run_cycle(
         "safety_override": safety_override,
         "action": action,
         "action_description": actions.describe(action),
+        "hypothesis": (
+            f"{action['name']} should improve {config['gates']['metric']} because "
+            f"{diagnosis.get('cause') or diagnosis.get('rationale') or 'scheduled action'}"
+        ),
         "candidate": candidate,
         "gate": gate_result,
         "decision": decision,

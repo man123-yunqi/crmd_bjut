@@ -7,6 +7,7 @@ SwanLab 实验记录与校赛提交材料。
   [`docs/submission-checklist.md`](docs/submission-checklist.md)
 - 校赛提交状态：[`docs/school-submission-status.md`](docs/school-submission-status.md)
 - 试运行失败报告：[`docs/trial-failure-report.md`](docs/trial-failure-report.md)
+- 材料全面核对：[`docs/materials-gap-review.md`](docs/materials-gap-review.md)
 - 校赛邮件草稿：[`docs/school-email-draft.md`](docs/school-email-draft.md)
 - 平台接口与提交要求：[`docs/platform-interface.md`](docs/platform-interface.md)
 - 容器标准约定：[`docs/container-contract.md`](docs/container-contract.md)
