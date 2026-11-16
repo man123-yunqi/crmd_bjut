@@ -12,6 +12,7 @@ Prerequisite: copy the official code into this directory first:
 from __future__ import annotations
 
 import json
+import importlib.util
 import subprocess
 import sys
 from pathlib import Path
@@ -34,6 +35,12 @@ def _require_baselines() -> None:
         )
     if str(_HERE) not in sys.path:
         sys.path.insert(0, str(_HERE))
+    if "_gas_baselines" not in sys.modules:
+        spec = importlib.util.spec_from_file_location("_gas_baselines", _BASELINES / "__init__.py",
+                                                    submodule_search_locations=[str(_BASELINES)])
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["_gas_baselines"] = module
+        spec.loader.exec_module(module)
 
 
 def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
@@ -44,7 +51,8 @@ def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[st
     returns: {"checkpoint": path, "output_dir": path}
     """
     _require_baselines()
-    output = Path(config["output_dir"])
+    output = Path(config["output_dir"]).resolve()
+    previous_checkpoint = str(Path(previous_checkpoint).resolve())
     if output.exists():
         raise FileExistsError(f"output_dir already exists: {output}")
     cmd = [
@@ -54,9 +62,9 @@ def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[st
         "--profile",
         PROFILE,
         "--train",
-        str(train_batch["train"]),
+        str(Path(train_batch["train"]).resolve()),
         "--validation",
-        str(train_batch["validation"]),
+        str(Path(train_batch["validation"]).resolve()),
         "--output",
         str(output),
         "--resume",
@@ -68,6 +76,14 @@ def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[st
     ]
     if config.get("learning_rate") is not None:
         cmd += ["--learning-rate", repr(float(config["learning_rate"]))]
+    if config.get("batch_size") is not None:
+        cmd += ["--batch-size", str(int(config["batch_size"]))]
+    if config.get("sampling") is not None:
+        cmd += ["--sampling", str(config["sampling"])]
+    if config.get("input_noise") is not None:
+        cmd += ["--input-noise", repr(float(config["input_noise"]))]
+    if config.get("pair_head"):
+        cmd += ["--pair-head"]
     if config.get("label_provenance"):
         cmd += ["--label-provenance", str(config["label_provenance"])]
     subprocess.run(cmd, cwd=_HERE, check=True)
@@ -85,8 +101,8 @@ def predict(checkpoint: str, inputs: dict[str, Any]) -> dict[str, Any]:
     Classification: {"outputs": [{"label": str, "score": float}, ...]}
     """
     _require_baselines()
-    from baselines.model import Model
-    from baselines.predict import predict as baseline_predict
+    from _gas_baselines.model import Model
+    from _gas_baselines.predict import predict as baseline_predict
 
     return baseline_predict(Model.load(str(checkpoint)), inputs)
 
@@ -94,13 +110,13 @@ def predict(checkpoint: str, inputs: dict[str, Any]) -> dict[str, Any]:
 def evaluate(checkpoint: str, validation: str | Path) -> dict[str, Any]:
     """Return {"metrics": {"accuracy", "macro_f1"}, "rows": int}."""
     _require_baselines()
-    from baselines.data import read_dataset
-    from baselines.model import Model
-    from baselines.train import metrics
+    from _gas_baselines.data import read_dataset
+    from _gas_baselines.model import Model
+    from _gas_baselines.train import metrics
 
     profile = json.loads((_BASELINES / "configs" / f"{PROFILE}.json").read_text(encoding="utf-8"))
-    data = read_dataset(str(validation), profile["task"], profile.get("classes") or [])
     model = Model.load(str(checkpoint))
+    data = read_dataset(str(validation), profile["task"], profile.get("classes") or [], model.meta["paths"])
     return {"metrics": metrics(model, data), "rows": len(data["ids"])}
 
 

@@ -28,8 +28,15 @@
 
 | cycle | 日期 | 任务 | 批次 | 漂移（max PSI） | 动作 | 门禁结果 | 决策 | 记录位置 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 11/16 | A | batch_01 | 0.00 | retrain | 拒绝：+0.0047 < 0.005 | reject | `workdir/a/decisions.jsonl` |
-|  |  |  |  |  |  |  |  |  |
+| 1 | 11/16 | A | public | 0.00 | retrain + pair-head | 接受：0.7140 → 0.9188 | accept | `workdir/a-member/decisions.jsonl` |
+| 2 | 11/16 | A | public | 0.00 | keep（LLM 诊断） | 保持当前模型 | keep | 同上 |
+| 3 | 11/16 | A | public | 0.00 | retrain_lower_lr | 接受：0.9188 → 0.9239 | accept | 同上 |
+| 4 | 11/16 | A | public | 0.00 | rollback | 回滚到 0.9188 | rollback | 同上 |
+| — | — | B | — | — | 等待成员 3 接入 log1p/asym/加宽 | — | 待定 | — |
+| — | — | C | — | — | 等待成员 4 补 baselines 后复现 | — | 待定 | — |
+
+> 本页 A 的 PSI 为 0，是因为演示批次与参考批次相同，不代表真实漂移场景。
+> 真实漂移分析见 `tasks/a-gas/README.md` 与解析记录。
 
 要求：
 

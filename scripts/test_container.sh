@@ -52,6 +52,13 @@ docker run "${COMMON[@]}" -e FORCE_ACTION=retrain "$IMAGE" run
 echo "[i] running prediction"
 docker run "${COMMON[@]}" "$IMAGE" predict
 
+DECISION="$(python3 -c "import json;print(json.load(open('$OUT_ABS/output/decision.json'))['decision'])")"
+echo "[i] decision: $DECISION"
+if [ "$DECISION" = "error" ]; then
+  echo "[!] closed loop failed; see decision.json"
+  exit 1
+fi
+
 for file in decision.json validation.json state.json decisions.jsonl checkpoint.npz artifact_manifest.json predictions.jsonl; do
   if [ ! -f "$OUT_ABS/output/$file" ]; then
     echo "[!] missing output: $file"
