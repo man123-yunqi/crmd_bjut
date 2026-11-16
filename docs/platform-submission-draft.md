@@ -46,6 +46,9 @@
 
 ## 镜像
 
+**已上传**：2026-11-16 21:07:54，平台状态「镜像可用」，原归档 62.0 MiB。
+尚未点击「用于新版本」，也尚未创建提交版本。
+
 ```bash
 bash scripts/build_image.sh
 sha256sum dist/harness.tar
@@ -54,8 +57,9 @@ sha256sum dist/harness.tar
 - 文件：`dist/harness.tar`
 - 大小：约 62 MiB
 - 架构：linux/amd64
-- 内容：Harness、A/C 代码、配置；不含数据、权重、API Key
+- 内容：Harness、A/B/C 代码、配置；不含数据、权重、API Key
 - 产物：`checkpoint.npz` + decision/validation，总量约 0.2–1 MB
+- 上传截图：`.tmp-tests/platform/upload-ready.png`
 
 提交前重新构建后，把新的 SHA256 记录到实验台账。
 
