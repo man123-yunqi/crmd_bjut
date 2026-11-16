@@ -87,6 +87,14 @@ def _first_output_dir(candidates: list[str]) -> Path | None:
     return None
 
 
+def _code_root(task: str, mounted: Path | None) -> Path | None:
+    """Prefer code shipped in the image; the mounted package is data/checkpoint."""
+    local = ROOT / "tasks" / TASKS[task][0]
+    if (local / "baselines").is_dir():
+        return local
+    return mounted
+
+
 def _find_package_root(explicit: str | None) -> Path | None:
     if explicit:
         path = Path(explicit)
@@ -146,20 +154,17 @@ def build_config(args: argparse.Namespace) -> tuple[Path, dict]:
         raise SystemExit(f"unsupported TASK={task!r}; use A, B or C")
     _, template_name, metric, direction = TASKS[task]
 
-    package_root = _find_package_root(args.package_root)
-    if package_root is None:
-        local = ROOT / "tasks" / TASKS[task][0]
-        if (local / "baselines").is_dir():
-            package_root = local
-    if package_root is None:
-        raise SystemExit("package root not found; mount the baseline package or pass --package-root")
-    package_root = package_root.resolve()
+    mounted = _find_package_root(args.package_root)
+    code_root = _code_root(task, mounted)
+    if code_root is None:
+        raise SystemExit("code root not found; mount the baseline package or pass --package-root")
+    code_root = code_root.resolve()
 
-    batch_dir = _resolve_batch(args.batch_dir, package_root)
+    batch_dir = _resolve_batch(args.batch_dir, mounted or code_root)
     if batch_dir is None:
         raise SystemExit("batch directory not found; mount train.jsonl/validation.jsonl or pass --batch-dir")
 
-    checkpoint = _find_checkpoint(package_root, args.checkpoint)
+    checkpoint = _find_checkpoint(mounted or code_root, args.checkpoint)
     if checkpoint is None:
         raise SystemExit("checkpoint.npz not found; mount the parent checkpoint or pass --checkpoint")
 
@@ -174,7 +179,7 @@ def build_config(args: argparse.Namespace) -> tuple[Path, dict]:
     template = json.loads((ROOT / template_name).read_text(encoding="utf-8"))
     template["task"] = task
     template["profile"] = task
-    template["package_root"] = str(package_root)
+    template["package_root"] = str(code_root)
     template["baseline_checkpoint"] = str(checkpoint)
     template["workdir"] = str(workdir)
     template["data"] = {

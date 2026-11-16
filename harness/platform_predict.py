@@ -58,11 +58,11 @@ INPUT_CANDIDATES = [
 
 
 def _code_root(task: str, package_root: Path | None) -> Path:
-    if package_root and (package_root / "baselines").is_dir():
-        return package_root
     local = ROOT / "tasks" / TASKS[task][0]
     if (local / "baselines").is_dir():
         return local
+    if package_root and (package_root / "baselines").is_dir():
+        return package_root
     raise SystemExit(
         "baselines not found; mount the platform baseline package or copy it into tasks/"
     )
