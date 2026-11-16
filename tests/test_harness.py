@@ -110,6 +110,29 @@ class GateTests(unittest.TestCase):
         )
         self.assertTrue(result["accepted"])
 
+    def test_small_groups_are_ignored(self) -> None:
+        config = self.config("higher", "macro_f1", 0.01)
+        config["gates"]["min_group_support"] = 20
+        result = gates.compare(
+            config,
+            {
+                "metrics": {"macro_f1": 0.70},
+                "groups": {
+                    "class:Toluene": {"support": 5, "macro_f1": 0.5},
+                    "class:Ethanol": {"support": 100, "macro_f1": 0.7},
+                },
+            },
+            {
+                "metrics": {"macro_f1": 0.75},
+                "groups": {
+                    "class:Toluene": {"support": 5, "macro_f1": 0.0},
+                    "class:Ethanol": {"support": 100, "macro_f1": 0.75},
+                },
+            },
+        )
+        self.assertTrue(result["accepted"])
+        self.assertEqual(len(result["skipped_groups"]), 1)
+
     def test_resource_budget_rejects(self) -> None:
         result = gates.compare(
             self.config("higher", "macro_f1", 0.01),

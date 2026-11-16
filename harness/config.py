@@ -33,6 +33,7 @@ DEFAULTS: dict[str, Any] = {
         "direction": "higher",
         "min_delta": 0.005,
         "max_group_delta": 0.02,
+        "min_group_support": 20,
         "max_train_seconds": 900,
     },
     "actions": {

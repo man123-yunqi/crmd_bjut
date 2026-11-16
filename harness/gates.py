@@ -56,7 +56,9 @@ def compare(config: dict[str, Any], before: dict[str, Any], candidate: dict[str,
 
     before_groups = before.get("groups", {}) or {}
     candidate_groups = candidate.get("groups", {}) or {}
+    min_support = int(gates.get("min_group_support", 20))
     group_deltas: dict[str, float] = {}
+    skipped_groups: list[str] = []
     worst_group: str | None = None
     worst_delta = 0.0
     groups_ok = True
@@ -64,6 +66,10 @@ def compare(config: dict[str, Any], before: dict[str, Any], candidate: dict[str,
     for name, old in before_groups.items():
         new = candidate_groups.get(name)
         if not new:
+            continue
+        support = old.get("support")
+        if isinstance(support, (int, float)) and support < min_support:
+            skipped_groups.append(f"{name} (support={int(support)})")
             continue
         old_value = old.get(metric, old.get("rmse", old.get("macro_f1")))
         new_value = new.get(metric, new.get("rmse", new.get("macro_f1")))
@@ -113,6 +119,8 @@ def compare(config: dict[str, Any], before: dict[str, Any], candidate: dict[str,
         "groups_ok": groups_ok,
         "resource_ok": resource_ok,
         "group_deltas": group_deltas,
+        "skipped_groups": skipped_groups,
+        "min_group_support": min_support,
         "worst_group": worst_group,
         "reasons": reasons,
     }
