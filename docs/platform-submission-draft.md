@@ -47,7 +47,18 @@
 ## 镜像
 
 **已上传**：2026-11-16 21:07:54，平台状态「镜像可用」，原归档 62.0 MiB。
-尚未点击「用于新版本」，也尚未创建提交版本。
+
+**提交版本 v1 已创建**：2026-11-16 21:15:27
+
+- 模型类型：基础模型
+- 模型：`Qwen/Qwen3.8-27B`
+- 镜像：已选择（archive id `97b8d764f65da10663b8c7643e1e4b15`）
+- 训练记录：`https://swanlab.cn/@crmd_bjut/industrial-self-evolution`
+- 源码：`https://github.com/man123-yunqi/crmd_bjut`
+- 作品文档：`方法说明.md`
+- 平台校验：**校验通过**
+- 状态：草稿；记录审核、材料审核待审核
+- 试运行：0 / 10，尚未使用
 
 ```bash
 bash scripts/build_image.sh
