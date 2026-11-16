@@ -49,12 +49,14 @@ def init(config_path: str | Path, force: bool = False) -> dict[str, Any]:
         "profile": config["profile"],
         "package_root": config["package_root"],
         "reference": reference,
+        "reference_validation": config["data"]["validation"],
         "active": {
             "checkpoint": config["baseline_checkpoint"],
             "checkpoint_sha256": state.checkpoint_sha256(config["baseline_checkpoint"]),
             "label": "baseline",
             "cycle": 0,
             "metrics": evaluation["metrics"],
+            "reference_metrics": evaluation["metrics"],
             "groups": evaluation.get("groups", {}),
         },
         "previous": None,
@@ -137,7 +139,19 @@ def run_cycle(
     # Step 1: evaluate the active model and detect drift.
     before = baseline.evaluate(config, active["checkpoint"], str(validation_path))
     drift_report = drift.compare(harness_state["reference"], batch_train, config, classes)
-    worsening = _worsening(config, active.get("metrics", {}), before.get("metrics", {}))
+
+    # Compare against a fixed reference validation set, not the previous batch.
+    reference_validation = harness_state.get("reference_validation")
+    reference_before = None
+    if reference_validation and Path(reference_validation).is_file():
+        reference_before = baseline.evaluate(config, active["checkpoint"], reference_validation)
+        worsening = _worsening(
+            config,
+            active.get("reference_metrics") or active.get("metrics", {}),
+            reference_before.get("metrics", {}),
+        )
+    else:
+        worsening = 0.0
 
     # Task A: only enable the pair-head correction when its guard rails hold.
     pair_head = None
@@ -242,11 +256,17 @@ def run_cycle(
                 stage_id=stage_id,
             )
             evaluated = baseline.evaluate(config, report["checkpoint"], str(validation_path))
+            reference_metrics = evaluated["metrics"]
+            if reference_validation and Path(reference_validation).is_file():
+                reference_metrics = baseline.evaluate(
+                    config, report["checkpoint"], reference_validation
+                )["metrics"]
             candidate = {
                 "checkpoint": report["checkpoint"],
                 "checkpoint_sha256": state.checkpoint_sha256(report["checkpoint"]),
                 "label": stage_id,
                 "metrics": evaluated["metrics"],
+                "reference_metrics": reference_metrics,
                 "groups": evaluated.get("groups", {}),
                 "training_seconds": report.get("training_seconds"),
                 "validation_before": report.get("validation_before"),
@@ -261,6 +281,7 @@ def run_cycle(
                     "label": candidate["label"],
                     "cycle": cycle,
                     "metrics": candidate["metrics"],
+                    "reference_metrics": reference_metrics,
                     "groups": candidate["groups"],
                 }
                 decision = "accept"
@@ -282,6 +303,7 @@ def run_cycle(
             "validation_rows": int(batch_validation["x"].shape[0]),
         },
         "before": before,
+        "reference_before": reference_before,
         "reference_metrics": active_before["metrics"],
         "performance_worsening": worsening,
         "drift": drift_report,
