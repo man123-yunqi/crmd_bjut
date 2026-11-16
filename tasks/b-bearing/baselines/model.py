@@ -17,6 +17,7 @@ import numpy as np
 PARAMETERS = ("w1", "b1", "w2", "b2")
 FORMAT = "contest.cpu-mlp.v1"
 MAX_CHECKPOINT_BYTES = 16 * 1024 * 1024
+TARGET_TRANSFORMS = ("identity", "log1p")
 
 
 class Model:
@@ -43,6 +44,7 @@ class Model:
         self.meta = {"format": FORMAT, "device": "cpu", "task": task, "paths": paths,
                      "classes": list(classes), "hidden": hidden, "seed": seed, "epochs": 0, "steps": 0,
                      "learning_rate": learning_rate, "batch_size": batch_size, "parameter_count": count,
+                     "target_transform": "identity",
                      "target_mean": float(y.mean()) if task == "regression" else 0.0,
                      "target_scale": max(float(y.std()), 1.0) if task == "regression" else 1.0}
         self.validate()
@@ -70,6 +72,8 @@ class Model:
                 raise ValueError("invalid checkpoint numeric state")
         if not 0 < m["learning_rate"] <= 1 or m["target_scale"] <= 0:
             raise ValueError("invalid optimizer/scaler state")
+        if m.get("target_transform", "identity") not in TARGET_TRANSFORMS:
+            raise ValueError("invalid target_transform")
         input_size, hidden = len(m["paths"]), m["hidden"]
         output = len(classes) if m["task"] == "classification" else 1
         shapes = {"w1": (input_size, hidden), "b1": (hidden,), "w2": (hidden, output), "b2": (output,)}
@@ -95,13 +99,15 @@ class Model:
         hidden = np.tanh(x @ self.params["w1"] + self.params["b1"])
         return hidden, hidden @ self.params["w2"] + self.params["b2"]
 
-    def fit(self, x, y, epochs):
+    def fit(self, x, y, epochs, *, weight_decay=0.0, asym=1.0):
         if type(epochs) is not int or not 1 <= epochs <= 10000:
             raise ValueError("epochs must be between 1 and 10000")
         x = self.normalized(x)
         if y.shape != (len(x),) or not len(x):
             raise ValueError("target shape mismatch")
         if self.meta["task"] == "regression":
+            if self.meta.get("target_transform") == "log1p":
+                y = np.log1p(y)
             target = (y - self.meta["target_mean"]) / self.meta["target_scale"]
         else:
             if np.any(y < 0) or np.any(y >= len(self.meta["classes"])):
@@ -127,11 +133,19 @@ class Model:
                     delta /= len(indices)
                 else:
                     error = logits[:, 0] - expected
-                    loss_sum += float(np.sum(error ** 2))
-                    delta = (2 * error / len(indices))[:, None]
+                    if asym == 1.0:
+                        loss_sum += float(np.sum(error ** 2))
+                        delta = (2 * error / len(indices))[:, None]
+                    else:
+                        weights = np.where(error > 0.0, asym, 1.0)
+                        loss_sum += float(np.sum(weights * error ** 2))
+                        delta = (2.0 * weights * error / len(indices))[:, None]
                 gradients = {"w2": hidden.T @ delta, "b2": delta.sum(axis=0)}
                 hidden_delta = (delta @ self.params["w2"].T) * (1 - hidden ** 2)
                 gradients.update(w1=batch.T @ hidden_delta, b1=hidden_delta.sum(axis=0))
+                if weight_decay:
+                    gradients["w1"] = gradients["w1"] + weight_decay * self.params["w1"]
+                    gradients["w2"] = gradients["w2"] + weight_decay * self.params["w2"]
                 norm = math.sqrt(sum(float(np.sum(g * g)) for g in gradients.values()))
                 if not math.isfinite(norm):
                     raise ValueError("nonfinite gradient")
@@ -156,7 +170,64 @@ class Model:
             logits -= logits.max(axis=1, keepdims=True)
             result = np.exp(logits)
             return result / result.sum(axis=1, keepdims=True)
-        return np.maximum(0, logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"])
+        raw = logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"]
+        if self.meta.get("target_transform") == "log1p":
+            raw = np.expm1(raw)
+        return np.maximum(0, raw)
+
+    def set_target_transform(self, transform, y):
+        """切换目标变换：重初始化输出层，并基于 y 重算目标缩放统计量。"""
+        if transform not in TARGET_TRANSFORMS:
+            raise ValueError("unsupported transform")
+        if self.meta.get("target_transform") == transform:
+            return
+        if self.meta["task"] != "regression":
+            raise ValueError("target transform only for regression")
+        rng = np.random.default_rng(self.meta["seed"])
+        self.params["w2"] = rng.normal(0, math.sqrt(1.0 / self.meta["hidden"]), (self.meta["hidden"], 1))
+        self.params["b2"] = np.zeros((1,))
+        for k in self.params:
+            self.first[k] = np.zeros_like(self.params[k])
+            self.second[k] = np.zeros_like(self.params[k])
+        self.meta["epochs"] = 0
+        self.meta["steps"] = 0
+        ty = np.log1p(y) if transform == "log1p" else y
+        self.meta["target_mean"] = float(ty.mean())
+        self.meta["target_scale"] = max(float(ty.std()), 1.0)
+        self.meta["target_transform"] = transform
+        self.validate()
+
+    @classmethod
+    def widen(cls, source, new_hidden):
+        """Net2Net 加宽：复制前 h0 个隐藏单元，新增单元输出连接置 0，迁移后输出不变。"""
+        h0 = source.meta["hidden"]
+        if new_hidden <= h0:
+            raise ValueError("new_hidden must be larger than current hidden")
+        input_size = len(source.meta["paths"])
+        output = len(source.meta["classes"]) if source.meta["task"] == "classification" else 1
+        rng = np.random.default_rng(source.meta["seed"])
+        model = cls.__new__(cls)
+        model.params = {
+            "w1": rng.normal(0, math.sqrt(1.0 / input_size), (input_size, new_hidden)),
+            "b1": np.zeros(new_hidden),
+            "w2": np.zeros((new_hidden, output)),
+            "b2": source.params["b2"].copy(),
+        }
+        model.params["w1"][:, :h0] = source.params["w1"]
+        model.params["b1"][:h0] = source.params["b1"]
+        model.params["w2"][:h0, :] = source.params["w2"]
+        model.first = {k: np.zeros_like(v) for k, v in model.params.items()}
+        model.second = {k: np.zeros_like(v) for k, v in model.params.items()}
+        model.mean = source.mean.copy()
+        model.scale = source.scale.copy()
+        model.meta = dict(source.meta)
+        model.meta["hidden"] = new_hidden
+        model.meta["epochs"] = 0
+        model.meta["steps"] = 0
+        model.meta["parameter_count"] = sum(v.size for v in model.params.values())
+        model.meta["widened_from"] = h0
+        model.validate()
+        return model
 
     def save(self, path):
         self.validate()

@@ -18,10 +18,7 @@ def predict(model, inputs):
         raise ValueError("prediction feature schema differs from checkpoint")
     output = model.predict(np.asarray([values], dtype=np.float64))[0]
     if model.meta["task"] == "regression":
-        value = float(output)
-        if model.meta.get("target_transform") == "log1p":
-            value = float(np.expm1(value))
-        return {"outputs": {"value": max(0.0, value)}}
+        return {"outputs": {"value": float(output)}}
     return {"outputs": [{"label": label, "score": float(score)} for label, score in zip(model.meta["classes"], output)]}
 
 

@@ -1,4 +1,11 @@
-"""Train or continue a CPU baseline from public train/validation JSONL only."""
+"""Train or continue a CPU baseline from public train/validation JSONL only.
+
+Added B RUL options (all optional; without them behaviour matches the official baseline):
+  --hidden INT        widen the hidden layer via Net2Net migration if it differs from the checkpoint
+  --log1p             use log(RUL+1) target transform (inverse applied in eval/predict)
+  --asym FLOAT        overestimate penalty coefficient (pred > true gets multiplied)
+  --weight-decay FLOAT  L2 weight decay on w1/w2
+"""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -38,7 +45,8 @@ def metrics(model, data):
 
 
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
-              learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None):
+              learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
+              hidden=None, log1p=False, asym=1.0, weight_decay=0.0):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -67,9 +75,13 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     if set(train["ids"]) & set(validation["ids"]):
         raise ValueError("training and validation sample IDs overlap")
     parent = checkpoint_digest(resume) if resume else None
-    model = Model.load(resume) if resume else Model(config["task"], train["paths"], classes,
-        train["x"], train["y"], hidden=config["hidden"], seed=config["seed"] if seed is None else seed,
-        learning_rate=config["learning_rate"], batch_size=config["batch_size"])
+    if resume:
+        model = Model.load(resume)
+    else:
+        model = Model(config["task"], train["paths"], classes, train["x"], train["y"],
+                      hidden=hidden if hidden is not None else config["hidden"],
+                      seed=config["seed"] if seed is None else seed,
+                      learning_rate=config["learning_rate"], batch_size=config["batch_size"])
     if (model.meta["task"] != config["task"] or model.meta["paths"] != train["paths"] or model.meta["classes"] != classes
             or (resume and model.meta.get("profile") != config["profile"])):
         raise ValueError("checkpoint task, profile, feature schema or classes do not match")
@@ -77,10 +89,14 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         raise ValueError("B RUL checkpoint must use minutes")
     if resume and seed is not None and seed != model.meta["seed"]:
         raise ValueError("resume must preserve the checkpoint's random seed")
-    if resume and config["hidden"] != model.meta["hidden"]:
-        raise ValueError("resume hidden width must match checkpoint; changing the profile does not migrate weights")
     if resume and config["seed"] != model.meta["seed"]:
         raise ValueError("resume profile must preserve the checkpoint's random seed")
+    # Net2Net 加宽迁移：--hidden 与父检查点宽度不同时执行
+    if resume and hidden is not None and hidden != model.meta["hidden"]:
+        model = Model.widen(model, hidden)
+    # 目标变换：--log1p 且当前非 log1p 时切换（重初始化输出层 + 重算目标缩放）
+    if log1p and model.meta.get("target_transform", "identity") != "log1p":
+        model.set_target_transform("log1p", train["y"])
     model.meta["profile"] = config["profile"]
     if bearing_rul:
         model.meta["target_unit"] = "minutes"
@@ -88,6 +104,8 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         model.meta["learning_rate"] = learning_rate
     if batch_size is not None:
         model.meta["batch_size"] = batch_size
+    model.meta["asym"] = asym
+    model.meta["weight_decay"] = weight_decay
     model.validate()
     count = config["epochs"] if epochs is None else epochs
     if type(count) is not int or not 1 <= count <= 10000:
@@ -97,7 +115,7 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     started = time.monotonic()
     records = []
     for _ in range(count):
-        loss = model.fit(train["x"], train["y"], 1)[0]
+        loss = model.fit(train["x"], train["y"], 1, weight_decay=weight_decay, asym=asym)[0]
         records.append({"epoch": model.meta["epochs"], "step": model.meta["steps"], "loss": loss,
                         "validation": metrics(model, validation)})
     duration = time.monotonic() - started
@@ -124,7 +142,9 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                       "adam_beta1": .9, "adam_beta2": .999, "adam_epsilon": 1e-8, "gradient_clip_norm": 5.0,
                       "feature_clip": [-10.0, 10.0], "normalization": "initial_training_mean_std",
                       "learning_rate": model.meta["learning_rate"], "batch_size": model.meta["batch_size"],
-                      "requested_epochs": count, "classes": model.meta["classes"]},
+                      "requested_epochs": count, "classes": model.meta["classes"],
+                      "target_transform": model.meta.get("target_transform", "identity"),
+                      "asym": asym, "weight_decay": weight_decay},
                   "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py")},
                   "label_provenance": provenance, "created_at": datetime.now(timezone.utc).isoformat()}
         if bearing_rul:
@@ -153,12 +173,19 @@ def main():
     parser.add_argument("--seed", type=int)
     parser.add_argument("--stage-id", default="baseline")
     parser.add_argument("--label-provenance", help="Required only for historical B classification profiles: JSON with status and method")
+    parser.add_argument("--hidden", type=int, help="hidden width; Net2Net widen if differs from checkpoint")
+    parser.add_argument("--log1p", action="store_true", help="use log(RUL+1) target transform")
+    parser.add_argument("--asym", type=float, default=1.0, help="overestimate penalty coefficient")
+    parser.add_argument("--weight-decay", type=float, default=0.0, help="L2 weight decay")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
         parser.error("epochs must be in 1..10000")
+    if args.hidden is not None and not 1 <= args.hidden <= 128:
+        parser.error("hidden must be in 1..128")
     report = train_run(args.profile, args.train, args.validation, args.output, resume=args.resume or args.from_baseline,
         epochs=args.epochs, learning_rate=args.learning_rate, batch_size=args.batch_size, seed=args.seed,
-        stage_id=args.stage_id, label_provenance=args.label_provenance)
+        stage_id=args.stage_id, label_provenance=args.label_provenance,
+        hidden=args.hidden, log1p=args.log1p, asym=args.asym, weight_decay=args.weight_decay)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 
