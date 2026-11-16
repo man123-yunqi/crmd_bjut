@@ -34,9 +34,12 @@
 | 4 | 11/16 | A | public | 0.00 | rollback | 回滚到 0.9188 | rollback | 同上 |
 | — | — | B | — | — | 等待成员 3 接入 log1p/asym/加宽 | — | 待定 | — |
 | 1 | 11/16 | C | public | 0.00 | retrain_lower_lr（100 epoch，lr=0.001） | 接受：RMSE 52.87 → 51.07 | accept | `workdir/c-member/decisions.jsonl` |
+| 2 | 11/16 | C | public | 0.00 | keep（LLM 超时，规则兜底） | 保持当前模型 | keep | 同上 |
+| 3 | 11/16 | C | public | 0.00 | retrain（lr=0.002，100 epoch） | 拒绝：+0.38% < 1% | reject | 同上 |
 
-> 本页 A 的 PSI 为 0，是因为演示批次与参考批次相同，不代表真实漂移场景。
-> 真实漂移分析见 `tasks/a-gas/README.md` 与解析记录。
+> 本页 A/C 的 PSI 为 0，是因为演示批次与参考批次相同，不代表真实漂移场景。
+> 真实漂移分析见 `tasks/a-gas/README.md` 和 `tasks/c-engine/analysis/`。
+> C 在 4 核 8 GB、无网络容器内跑 100 epoch 约 70 秒，产物约 171 KB。
 
 要求：
 
