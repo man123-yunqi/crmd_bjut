@@ -41,6 +41,9 @@ DEFAULTS: dict[str, Any] = {
         "more_epochs": 6,
         "lower_lr_factor": 0.5,
         "allow_rollback": True,
+        "pair_head_min_train": 20,
+        "pair_head_min_support": 20,
+        "pair_head_max_recall": 0.9,
     },
     "llm": {
         "enabled": False,

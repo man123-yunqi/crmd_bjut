@@ -165,6 +165,15 @@ C 在同一个验证集上比较了 18 组配置，选出的 51.07 有乐观偏�
 | B 的集成 | 等成员 3 把 log1p/asym/加宽接进 `baselines/train.py` 后再合并 |
 | 镜像重建 | A/C 合并后重新 `bash scripts/build_image.sh` |
 
+已由队长实现：
+
+- `gates.min_group_support = 20`：`harness/gates.py` 自动跳过 support <20 的分组，
+  避免 Toluene 5 条样本左右门禁
+- A 的 pair-head 启用守卫：`harness/actions.py::pair_head_allowed`，
+  在 `loop.py` 中执行。条件为训练批次乙醇/乙醛各 ≥20 条、
+  乙醛 support ≥20、乙醛 recall <0.9；不满足时自动去掉 `--pair-head`
+- 每条决策记录新增 `pair_head` 字段，写明是否启用及原因
+
 ---
 
 ## 四、时间安排

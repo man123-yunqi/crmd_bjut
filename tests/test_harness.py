@@ -163,6 +163,34 @@ class ActionTests(unittest.TestCase):
         base = profile_config(config)["learning_rate"]
         self.assertAlmostEqual(action["learning_rate"], base * 0.5)
 
+    def test_pair_head_guard(self) -> None:
+        config = self.config()
+        config["actions"].update(
+            {"pair_head_min_train": 20, "pair_head_min_support": 20, "pair_head_max_recall": 0.9}
+        )
+        dataset = {"y": np.asarray([0] * 30 + [3] * 30)}
+        allowed, _ = actions.pair_head_allowed(
+            config,
+            {"groups": {"class:Acetaldehyde": {"support": 40, "recall": 0.0}}},
+            dataset,
+            CLASSES,
+        )
+        self.assertTrue(allowed)
+        denied, _ = actions.pair_head_allowed(
+            config,
+            {"groups": {"class:Acetaldehyde": {"support": 40, "recall": 0.95}}},
+            dataset,
+            CLASSES,
+        )
+        self.assertFalse(denied)
+        small, _ = actions.pair_head_allowed(
+            config,
+            {"groups": {"class:Acetaldehyde": {"support": 5, "recall": 0.0}}},
+            dataset,
+            CLASSES,
+        )
+        self.assertFalse(small)
+
 
 class StateTests(unittest.TestCase):
     def test_roundtrip(self) -> None:

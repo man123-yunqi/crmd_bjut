@@ -139,6 +139,15 @@ def run_cycle(
     drift_report = drift.compare(harness_state["reference"], batch_train, config, classes)
     worsening = _worsening(config, active.get("metrics", {}), before.get("metrics", {}))
 
+    # Task A: only enable the pair-head correction when its guard rails hold.
+    pair_head = None
+    extra_args = list(config.get("extra_train_args") or [])
+    if config.get("profile") == "A" and "--pair-head" in extra_args:
+        allowed, reason = actions.pair_head_allowed(config, before, batch_train, classes)
+        pair_head = {"enabled": allowed, "reason": reason}
+        if not allowed:
+            config["extra_train_args"] = [item for item in extra_args if item != "--pair-head"]
+
     # Step 2: diagnose (LLM optional, rules always available).
     evidence = {
         "task": task,
@@ -263,6 +272,7 @@ def run_cycle(
         "performance_worsening": worsening,
         "drift": drift_report,
         "diagnosis": diagnosis,
+        "pair_head": pair_head,
         "safety_override": safety_override,
         "action": action,
         "action_description": actions.describe(action),

@@ -134,7 +134,12 @@ B/C 包复制模板后替换：
 
 1. 主指标达到最小提升（A 为 Macro-F1 +0.005；B/C 为 RMSE 相对改善 1%）。
 2. 最差分组不退化超过 `max_group_delta`（A 默认 0.03，防止牺牲少数类）。
+   support < `min_group_support`（默认 20）的分组不参与最差分组判断。
 3. 训练时长不超过 `max_train_seconds`。
+
+A 的 pair-head 还要通过启用守卫：训练批次乙醇/乙醛各 ≥20 条、
+乙醛 support ≥20、乙醛 recall <0.9。不满足时自动去掉 `--pair-head`，
+决策记录里的 `pair_head` 字段会写明原因。
 
 另外有一条确定性安全规则：性能下滑超过 `metric_drop_threshold`（默认 10%）
 且存在上一个检查点时，强制回滚，不受 LLM 建议影响。

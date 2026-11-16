@@ -55,6 +55,46 @@ def build(config: dict[str, Any], name: str) -> dict[str, Any]:
     }
 
 
+def pair_head_allowed(
+    config: dict[str, Any],
+    before: dict[str, Any],
+    train_dataset: dict[str, Any],
+    classes: list[str],
+) -> tuple[bool, str]:
+    """Conservative enable rule proposed by the task A owner."""
+    if config.get("profile") != "A":
+        return True, "not task A"
+    settings = config.get("actions") or {}
+    min_train = int(settings.get("pair_head_min_train", 20))
+    min_support = int(settings.get("pair_head_min_support", 20))
+    max_recall = float(settings.get("pair_head_max_recall", 0.9))
+    if "Ethanol" not in classes or "Acetaldehyde" not in classes:
+        return False, "unexpected class list"
+
+    counts: dict[str, int] = {}
+    for value in train_dataset["y"]:
+        name = classes[int(value)]
+        counts[name] = counts.get(name, 0) + 1
+    if counts.get("Ethanol", 0) < min_train or counts.get("Acetaldehyde", 0) < min_train:
+        return False, (
+            f"train counts ethanol={counts.get('Ethanol', 0)}, "
+            f"acetaldehyde={counts.get('Acetaldehyde', 0)}"
+        )
+
+    group = (before.get("groups") or {}).get("class:Acetaldehyde")
+    if not group:
+        return False, "no acetaldehyde group"
+    support = group.get("support")
+    if not isinstance(support, (int, float)) or support < min_support:
+        return False, f"acetaldehyde support={support}"
+    recall = group.get("recall")
+    if not isinstance(recall, (int, float)):
+        return False, "no acetaldehyde recall"
+    if float(recall) >= max_recall:
+        return False, f"acetaldehyde recall={float(recall):.3f} >= {max_recall}"
+    return True, "eligible"
+
+
 def describe(action: dict[str, Any]) -> str:
     if action["name"] in ("keep", "rollback"):
         return action["name"]
