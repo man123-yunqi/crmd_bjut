@@ -73,10 +73,11 @@ def metrics(model, data):
 
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
-              hidden=None, log1p=False, asym=1.0, weight_decay=0.0, save_best=False, selection_path=None):
+              hidden=None, log1p=False, asym=1.0, weight_decay=0.0, save_best=False, selection_path=None, units_aux=0.0):
     # 参数校验在任何副作用（建目录/加载模型/迁移）之前
     asym = _validate_asym(asym)
     weight_decay = _validate_weight_decay(weight_decay)
+    units_aux = _validate_weight_decay(units_aux)
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -159,6 +160,7 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         model.meta["batch_size"] = batch_size
     model.meta["asym"] = asym
     model.meta["weight_decay"] = weight_decay
+    model.meta["units_aux"] = units_aux
     model.validate()
     count = config["epochs"] if epochs is None else epochs
     if type(count) is not int or not 1 <= count <= 10000:
@@ -177,7 +179,7 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         best_tmp.close()
     records = []
     for _ in range(count):
-        loss = model.fit(train["x"], train["y"], 1, weight_decay=weight_decay, asym=asym)[0]
+        loss = model.fit(train["x"], train["y"], 1, weight_decay=weight_decay, asym=asym, units_aux=units_aux)[0]
         val_metrics = metrics(model, validation)
         records.append({"epoch": model.meta["epochs"], "step": model.meta["steps"], "loss": loss,
                         "validation": val_metrics})
@@ -268,6 +270,7 @@ def main():
     parser.add_argument("--weight-decay", type=float, default=0.0, help="L2 weight decay (>=0)")
     parser.add_argument("--save-best", action="store_true", help="also save the checkpoint at the best selection epoch")
     parser.add_argument("--selection", help="training-side selection JSONL (held-out bearing) used to pick the best epoch; avoids public-validation selection bias")
+    parser.add_argument("--units-aux", type=float, default=0.0, help="original-units (minutes) error auxiliary weight for log1p target mismatch")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
         parser.error("epochs must be in 1..10000")
@@ -277,7 +280,7 @@ def main():
         epochs=args.epochs, learning_rate=args.learning_rate, batch_size=args.batch_size, seed=args.seed,
         stage_id=args.stage_id, label_provenance=args.label_provenance,
         hidden=args.hidden, log1p=args.log1p, asym=args.asym, weight_decay=args.weight_decay,
-        save_best=args.save_best, selection_path=args.selection)
+        save_best=args.save_best, selection_path=args.selection, units_aux=args.units_aux)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 
