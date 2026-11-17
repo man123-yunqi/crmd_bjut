@@ -9,8 +9,10 @@ import zipfile
 
 try:
     from .pair_head import apply_pair_head, validate_pair_head
+    from .ethylene_head import apply_ethylene_head, validate_ethylene_head
 except ImportError:
     from pair_head import apply_pair_head, validate_pair_head
+    from ethylene_head import apply_ethylene_head, validate_ethylene_head
 
 _THREADS = int(os.environ.get("BASELINE_CPU_THREADS", "1"))
 if not 1 <= _THREADS <= 8:
@@ -97,6 +99,10 @@ class Model:
             if m["task"] != "classification":
                 raise ValueError("pair head requires classification")
             validate_pair_head(m["pair_head"], classes)
+        if "ethylene_head" in m:
+            if m["task"] != "classification":
+                raise ValueError("ethylene head requires classification")
+            validate_ethylene_head(m["ethylene_head"], classes)
 
     def normalized(self, x):
         if x.ndim != 2 or x.shape[1] != len(self.meta["paths"]) or not np.all(np.isfinite(x)):
@@ -185,6 +191,8 @@ class Model:
             result /= result.sum(axis=1, keepdims=True)
             if "pair_head" in self.meta:
                 result = apply_pair_head(self.meta["pair_head"], self.meta["classes"], x, result)
+            if "ethylene_head" in self.meta:
+                result = apply_ethylene_head(self.meta["ethylene_head"], self.meta["classes"], x, result)
             return result
         return np.maximum(0, logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"])
 

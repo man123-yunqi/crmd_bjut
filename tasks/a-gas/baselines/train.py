@@ -11,10 +11,12 @@ import time
 try:
     from .model import Model, checkpoint_digest, _THREADS
     from .pair_head import fit_pair_head
+    from .ethylene_head import fit_ethylene_head
     from .data import read_dataset, sha256
 except ImportError:
     from model import Model, checkpoint_digest, _THREADS
     from pair_head import fit_pair_head
+    from ethylene_head import fit_ethylene_head
     from data import read_dataset, sha256
 import numpy as np
 
@@ -48,7 +50,7 @@ def metrics(model, data):
 
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
-              sampling=None, input_noise=None, pair_head=False):
+              sampling=None, input_noise=None, pair_head=False, ethylene_head=False):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -103,6 +105,7 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         raise ValueError("epochs must be in 1..10000")
     initial_steps, initial_epochs = model.meta["steps"], model.meta["epochs"]
     validation_before = metrics(model, validation)
+    started = time.monotonic()
     pair_head_counts = None
     pair_head_action = "retained_without_refit" if "pair_head" in model.meta else "not_requested"
     if pair_head:
@@ -116,7 +119,20 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         else:
             pair_head_action = ("retained_insufficient_source" if "pair_head" in model.meta
                                 else "skipped_insufficient_source")
-    started = time.monotonic()
+    ethylene_counts = None
+    ethylene_action = "retained_without_refit" if "ethylene_head" in model.meta else "not_requested"
+    if ethylene_head:
+        if config["profile"] != "A":
+            raise ValueError("ethylene head is only defined for task A")
+        ethylene_counts = {name: int(np.count_nonzero(train["y"] == classes.index(name)))
+                           for name in ("Ethanol", "Ethylene")}
+        if min(ethylene_counts.values()) >= 20:
+            model.meta["ethylene_head"] = fit_ethylene_head(train["x"], train["y"], classes)
+            model.validate()
+            ethylene_action = "fitted_from_current_train"
+        else:
+            ethylene_action = ("retained_insufficient_source" if "ethylene_head" in model.meta
+                               else "skipped_insufficient_source")
     records = []
     for _ in range(count):
         loss = model.fit(train["x"], train["y"], 1)[0]
@@ -153,8 +169,11 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                                     "regularization": model.meta.get("pair_head", {}).get("regularization"),
                                     "requested": bool(pair_head), "action": pair_head_action,
                                     "source_counts": pair_head_counts,
-                                    "minimum_per_class": PAIR_HEAD_MIN_TRAIN_PER_CLASS if config["profile"] == "A" else None}},
-                  "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py", "pair_head.py")},
+                                    "minimum_per_class": PAIR_HEAD_MIN_TRAIN_PER_CLASS if config["profile"] == "A" else None},
+                      "ethylene_head": {"enabled": "ethylene_head" in model.meta,
+                                        "requested": bool(ethylene_head), "action": ethylene_action,
+                                        "source_counts": ethylene_counts, "minimum_per_class": 20}},
+                  "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py", "pair_head.py", "ethylene_head.py")},
                   "label_provenance": provenance, "created_at": datetime.now(timezone.utc).isoformat()}
         (staging / "training.json").write_text(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2) + "\n")
         with (staging / "history.jsonl").open("w") as stream:
@@ -181,6 +200,7 @@ def main():
     parser.add_argument("--sampling", choices=("uniform", "balanced"))
     parser.add_argument("--input-noise", type=float)
     parser.add_argument("--pair-head", action="store_true", help="fit A ethanol/acetaldehyde correction on training rows only")
+    parser.add_argument("--ethylene-head", action="store_true", help="fit A ethanol/ethylene correction on training rows only")
     parser.add_argument("--label-provenance", help="Required for B: JSON with status and method; declared approval is not verified here")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
@@ -188,7 +208,7 @@ def main():
     report = train_run(args.profile, args.train, args.validation, args.output, resume=args.resume or args.from_baseline,
         epochs=args.epochs, learning_rate=args.learning_rate, batch_size=args.batch_size, seed=args.seed,
         stage_id=args.stage_id, label_provenance=args.label_provenance, sampling=args.sampling,
-        input_noise=args.input_noise, pair_head=args.pair_head)
+        input_noise=args.input_noise, pair_head=args.pair_head, ethylene_head=args.ethylene_head)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 

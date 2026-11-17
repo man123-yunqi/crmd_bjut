@@ -84,6 +84,8 @@ def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[st
         cmd += ["--input-noise", repr(float(config["input_noise"]))]
     if config.get("pair_head"):
         cmd += ["--pair-head"]
+    if config.get("ethylene_head"):
+        cmd += ["--ethylene-head"]
     if config.get("label_provenance"):
         cmd += ["--label-provenance", str(config["label_provenance"])]
     subprocess.run(cmd, cwd=_HERE, check=True)
