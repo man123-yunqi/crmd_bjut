@@ -5,6 +5,8 @@ Added B RUL options (all optional; without them behaviour matches the official b
   --log1p             use log(RUL+1) target transform (inverse applied in eval/predict)
   --asym FLOAT        overestimate penalty coefficient (pred > true gets multiplied)
   --weight-decay FLOAT  L2 weight decay on w1/w2
+  --save-best         also save the checkpoint at the best public-validation epoch
+                      (selection bias: chosen on public validation, not an unbiased estimate)
 """
 import argparse
 from datetime import datetime, timezone
@@ -13,6 +15,7 @@ import math
 import os
 import platform
 from pathlib import Path
+import shutil
 import tempfile
 import time
 
@@ -43,6 +46,13 @@ def _validate_weight_decay(value):
     return float(value)
 
 
+def _save_checkpoint(model, path):
+    path = Path(path)
+    if path.exists():
+        path.unlink()
+    model.save(path)
+
+
 def metrics(model, data):
     predicted = model.predict(data["x"])
     expected = data["y"]
@@ -63,7 +73,7 @@ def metrics(model, data):
 
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
-              hidden=None, log1p=False, asym=1.0, weight_decay=0.0):
+              hidden=None, log1p=False, asym=1.0, weight_decay=0.0, save_best=False):
     # 参数校验在任何副作用（建目录/加载模型/迁移）之前
     asym = _validate_asym(asym)
     weight_decay = _validate_weight_decay(weight_decay)
@@ -153,11 +163,26 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     initial_steps, initial_epochs = model.meta["steps"], model.meta["epochs"]
     validation_before = metrics(model, validation)
     started = time.monotonic()
+    # --save-best：临时保存验证最优 checkpoint
+    best_tmp_path = None
+    best_rmse = float("inf")
+    best_epoch = None
+    best_metrics = None
+    if save_best:
+        best_tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".npz", dir=output.parent)
+        best_tmp_path = Path(best_tmp.name)
+        best_tmp.close()
     records = []
     for _ in range(count):
         loss = model.fit(train["x"], train["y"], 1, weight_decay=weight_decay, asym=asym)[0]
+        val_metrics = metrics(model, validation)
         records.append({"epoch": model.meta["epochs"], "step": model.meta["steps"], "loss": loss,
-                        "validation": metrics(model, validation)})
+                        "validation": val_metrics})
+        if save_best and val_metrics["rmse"] < best_rmse:
+            best_rmse = val_metrics["rmse"]
+            best_epoch = model.meta["epochs"]
+            best_metrics = val_metrics
+            _save_checkpoint(model, best_tmp_path)
     duration = time.monotonic() - started
     if not records:
         raise ValueError("at least one training epoch is required")
@@ -167,6 +192,13 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         staging.mkdir(mode=0o700)
         checkpoint = staging / "checkpoint.npz"
         model.save(checkpoint)
+        best_checkpoint_sha = None
+        if save_best and best_tmp_path is not None and best_tmp_path.exists():
+            best_dir = staging / "best"
+            best_dir.mkdir()
+            best_path = best_dir / "checkpoint.npz"
+            shutil.copyfile(best_tmp_path, best_path)
+            best_checkpoint_sha = checkpoint_digest(best_path)
         report = {"format": "contest.cpu-baseline-report.v1", "profile": config["profile"], "task": config["task"],
                   "purpose": "development_reference", "official_scoring_ready": False, "device": "cpu", "cpu_threads_requested": _THREADS,
                   "numpy_version": np.__version__, "python_version": platform.python_version(), "machine": platform.machine(), "stage_id": stage_id, "seed": model.meta["seed"],
@@ -175,11 +207,15 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                   "train_sha256": train["sha256"], "validation_sha256": validation["sha256"],
                   "profile_sha256": sha256(config_raw), "parent_checkpoint_sha256": parent,
                   "checkpoint_sha256": checkpoint_digest(checkpoint),
+                  "best_checkpoint_sha256": best_checkpoint_sha,
                   "parent_state": parent_state, "migration": migration or ["none"],
                   "initial_steps": initial_steps, "initial_epochs": initial_epochs,
                   "final_steps": model.meta["steps"], "final_epochs": model.meta["epochs"],
                   "training_seconds": duration, "learning_rate": model.meta["learning_rate"], "batch_size": model.meta["batch_size"],
                   "validation_before": validation_before, "validation_after": records[-1]["validation"],
+                  "validation_best": ({"epoch": best_epoch, "mae": best_metrics["mae"], "rmse": best_metrics["rmse"]} if save_best and best_metrics else None),
+                  "save_best": save_best,
+                  "selection_note": ("best epoch selected on the public validation set; this is selection bias, not an unbiased generalization estimate" if save_best else None),
                   "configuration": {"hidden": model.meta["hidden"], "activation": "tanh", "optimizer": "Adam",
                       "adam_beta1": .9, "adam_beta2": .999, "adam_epsilon": 1e-8, "gradient_clip_norm": 5.0,
                       "feature_clip": [-10.0, 10.0], "normalization": "initial_training_mean_std",
@@ -197,6 +233,11 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
             for record in records:
                 stream.write(json.dumps({"stage_id": stage_id, "seed": model.meta["seed"], **record}, allow_nan=False) + "\n")
         os.replace(staging, output)
+    if best_tmp_path is not None and best_tmp_path.exists():
+        try:
+            best_tmp_path.unlink()
+        except OSError:
+            pass
     return report
 
 
@@ -219,6 +260,7 @@ def main():
     parser.add_argument("--log1p", action="store_true", help="use log(RUL+1) target transform")
     parser.add_argument("--asym", type=float, default=1.0, help="overestimate penalty coefficient (>=1; 1=symmetric)")
     parser.add_argument("--weight-decay", type=float, default=0.0, help="L2 weight decay (>=0)")
+    parser.add_argument("--save-best", action="store_true", help="also save the checkpoint at the best public-validation epoch (selection bias)")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
         parser.error("epochs must be in 1..10000")
@@ -227,7 +269,8 @@ def main():
     report = train_run(args.profile, args.train, args.validation, args.output, resume=args.resume or args.from_baseline,
         epochs=args.epochs, learning_rate=args.learning_rate, batch_size=args.batch_size, seed=args.seed,
         stage_id=args.stage_id, label_provenance=args.label_provenance,
-        hidden=args.hidden, log1p=args.log1p, asym=args.asym, weight_decay=args.weight_decay)
+        hidden=args.hidden, log1p=args.log1p, asym=args.asym, weight_decay=args.weight_decay,
+        save_best=args.save_best)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 
