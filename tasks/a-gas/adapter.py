@@ -70,7 +70,7 @@ def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[st
         "--resume",
         str(previous_checkpoint),
         "--epochs",
-        str(int(config.get("epochs", 3))),
+        str(int(config.get("epochs", 0 if config.get("head_only") else 3))),
         "--stage-id",
         str(config.get("stage_id", "adapter")),
     ]
@@ -86,6 +86,8 @@ def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[st
         cmd += ["--pair-head"]
     if config.get("ethylene_head"):
         cmd += ["--ethylene-head"]
+    if config.get("head_only"):
+        cmd += ["--head-only"]
     if config.get("label_provenance"):
         cmd += ["--label-provenance", str(config["label_provenance"])]
     subprocess.run(cmd, cwd=_HERE, check=True)
