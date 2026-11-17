@@ -226,13 +226,16 @@ python3 -m ruff check tasks/c-engine/adapter.py tasks/c-engine/experiments tasks
 
 ## 记录到 SwanLab
 
-已完成 3 条公开记录（组织 `crmd_bjut`，项目 `industrial-self-evolution`）：
+已完成 6 条公开记录（组织 `crmd_bjut`，项目 `industrial-self-evolution`）：
 
 | 阶段 | 实验名 | RMSE（前→后） | 链接 |
 | --- | --- | --- | --- |
 | p10 基线复现 | `20261115_member4_p10_engine-baseline_v1_none_s42` | 82.37 → 52.87 | https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/vukynv0n |
 | p30 降学习率长训 | `20261115_member4_p30_engine-mlp_v1_lr0.001-e100_s42` | 52.87 → 51.07 | https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/uzrlhxse |
 | p30 学习率对照 | `20261115_member4_p30_engine-mlp_v1_lr0.002-e100_s42` | 52.87 → 51.23 | https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/jeq1wp1t |
+| p10 官方父复测 | `20261117_member4_p10_C_official-parent_public-v1_none_s42` | 官方父 51.07 复测 | https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/j1bj2iyk |
+| p30 工况条件化（主候选） | `20261117_member4_p30_C_condition-kmeans6_public-v1_cond150_s42` | 51.07 → 48.49 | https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/ae47dlp9 |
+| p30 消融（同父同轮数、无条件化） | `20261117_member4_p30_C_plain_public-v1_plain150_s42` | 51.07 → 51.69 | https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/h7fceb2t |
 
 复现命令：
 
