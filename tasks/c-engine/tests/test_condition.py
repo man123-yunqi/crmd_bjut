@@ -12,10 +12,11 @@ PATHS = [f"f{i}" for i in range(24)]
 
 
 def synthetic(rows=400, seed=7):
+    """C feature layout: 21 sensor columns followed by 3 settings columns."""
     rng = np.random.default_rng(seed)
     settings = np.repeat(np.array([[-0.0005, 0.0, 100.0], [0.0012, 0.25, 60.0]]), rows // 2, axis=0)
     sensors = rng.normal(0, 1, (rows, 21)) + np.repeat([[10.0] * 21, [-5.0] * 21], rows // 2, axis=0)
-    x = np.c_[settings, sensors]
+    x = np.c_[sensors, settings]
     y = 100.0 + 20.0 * np.sin(np.arange(rows) / 9.0)
     return x, y
 
@@ -26,12 +27,36 @@ class ConditionNormalizationTest(unittest.TestCase):
         first = _fit_condition_normalization(x, clusters=2)
         second = _fit_condition_normalization(x, clusters=2)
         for left, right in zip(first, second, strict=True):
+            if left is None or right is None:
+                self.assertIsNone(left)
+                self.assertIsNone(right)
+                continue
             np.testing.assert_array_equal(left, right)
 
-    def test_roundtrip_preserves_predictions(self):
+    def test_settings_roundtrip_preserves_predictions(self):
         x, y = synthetic()
         model = Model("regression", PATHS, [], x, y, hidden=8, seed=1)
-        centers, sensor_mean, sensor_std = _fit_condition_normalization(x, clusters=2)
+        centers, sensor_mean, sensor_std, settings_mean, settings_std = _fit_condition_normalization(x, clusters=2)
+        model.set_condition_normalization(centers, sensor_mean, sensor_std, len(x), columns="settings",
+                                          settings_mean=settings_mean, settings_std=settings_std)
+        before = model.predict(x)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "checkpoint.npz"
+            model.save(path)
+            loaded = Model.load(path)
+        np.testing.assert_allclose(before, loaded.predict(x), rtol=0, atol=1e-12)
+        stored = loaded.meta["condition_normalization"]
+        self.assertEqual(stored["method"], "kmeans6")
+        self.assertEqual(stored["columns"], "settings")
+        self.assertIsNotNone(loaded.condition)
+        self.assertEqual(np.asarray(stored["settings_mean"]).shape, (3,))
+
+    def test_prefix3_legacy_roundtrip(self):
+        x, y = synthetic()
+        model = Model("regression", PATHS, [], x, y, hidden=8, seed=1)
+        centers, sensor_mean, sensor_std, settings_mean, settings_std = _fit_condition_normalization(
+            x, clusters=2, columns="prefix3")
+        self.assertIsNone(settings_mean)
         model.set_condition_normalization(centers, sensor_mean, sensor_std, len(x))
         before = model.predict(x)
         with tempfile.TemporaryDirectory() as temporary:
@@ -39,8 +64,7 @@ class ConditionNormalizationTest(unittest.TestCase):
             model.save(path)
             loaded = Model.load(path)
         np.testing.assert_allclose(before, loaded.predict(x), rtol=0, atol=1e-12)
-        self.assertEqual(loaded.meta["condition_normalization"]["method"], "kmeans6")
-        self.assertIsNotNone(loaded.condition)
+        self.assertEqual(loaded.meta["condition_normalization"]["columns"], "prefix3")
 
     def test_old_checkpoint_still_loads(self):
         x, y = synthetic()
@@ -56,17 +80,19 @@ class ConditionNormalizationTest(unittest.TestCase):
     def test_normalized_differs_from_plain_for_shifted_settings(self):
         x, y = synthetic()
         model = Model("regression", PATHS, [], x, y, hidden=8, seed=1)
-        centers, sensor_mean, sensor_std = _fit_condition_normalization(x, clusters=2)
+        centers, sensor_mean, sensor_std, settings_mean, settings_std = _fit_condition_normalization(x, clusters=2)
         plain = model.normalized(x)
-        model.set_condition_normalization(centers, sensor_mean, sensor_std, len(x))
+        model.set_condition_normalization(centers, sensor_mean, sensor_std, len(x), columns="settings",
+                                          settings_mean=settings_mean, settings_std=settings_std)
         conditioned = model.normalized(x)
         self.assertFalse(np.allclose(plain, conditioned))
 
     def test_mismatched_state_is_rejected(self):
         x, y = synthetic()
         model = Model("regression", PATHS, [], x, y, hidden=8, seed=1)
-        centers, sensor_mean, sensor_std = _fit_condition_normalization(x, clusters=2)
-        model.set_condition_normalization(centers, sensor_mean, sensor_std, len(x))
+        centers, sensor_mean, sensor_std, settings_mean, settings_std = _fit_condition_normalization(x, clusters=2)
+        model.set_condition_normalization(centers, sensor_mean, sensor_std, len(x), columns="settings",
+                                          settings_mean=settings_mean, settings_std=settings_std)
         model.condition = None
         with self.assertRaises(ValueError):
             model.validate()

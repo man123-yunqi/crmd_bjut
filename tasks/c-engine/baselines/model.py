@@ -49,6 +49,9 @@ def condition_from_meta(meta):
         return None
     if not isinstance(stored, dict) or stored.get("method") not in CONDITION_METHODS:
         raise ValueError("invalid condition normalization")
+    columns = stored.get("columns", "prefix3")
+    if columns not in ("prefix3", "settings"):
+        raise ValueError("invalid condition columns")
     centers = np.asarray(stored.get("centers"), dtype=np.float64)
     sensor_mean = np.asarray(stored.get("sensor_mean"), dtype=np.float64)
     sensor_std = np.asarray(stored.get("sensor_std"), dtype=np.float64)
@@ -60,8 +63,20 @@ def condition_from_meta(meta):
         raise ValueError("invalid condition normalization values")
     if type(stored.get("rows")) is not int or stored["rows"] <= 0:
         raise ValueError("invalid condition row count")
-    return {"method": stored["method"], "centers": centers, "sensor_mean": sensor_mean,
-            "sensor_std": sensor_std, "rows": stored["rows"]}
+    settings_mean = stored.get("settings_mean")
+    settings_std = stored.get("settings_std")
+    if columns == "settings":
+        settings_mean = np.asarray(settings_mean, dtype=np.float64)
+        settings_std = np.asarray(settings_std, dtype=np.float64)
+        if settings_mean.shape != (3,) or settings_std.shape != (3,):
+            raise ValueError("invalid condition settings statistics")
+        if not np.all(np.isfinite(settings_mean)) or not np.all(np.isfinite(settings_std)) or np.any(settings_std <= 0):
+            raise ValueError("invalid condition settings values")
+    elif settings_mean is not None or settings_std is not None:
+        raise ValueError("unexpected condition settings statistics")
+    return {"method": stored["method"], "columns": columns, "centers": centers,
+            "sensor_mean": sensor_mean, "sensor_std": sensor_std,
+            "settings_mean": settings_mean, "settings_std": settings_std, "rows": stored["rows"]}
 
 
 def blend_from_meta(meta):
@@ -222,11 +237,18 @@ class Model:
         self.blend = blend_from_meta(self.meta)
         self.validate()
 
-    def set_condition_normalization(self, centers, sensor_mean, sensor_std, rows):
+    def set_condition_normalization(self, centers, sensor_mean, sensor_std, rows, columns="prefix3",
+                                    settings_mean=None, settings_std=None):
         """Enable operating-condition sensor normalization from training-only statistics."""
-        payload = {"method": "kmeans6", "centers": np.asarray(centers, dtype=np.float64).tolist(),
+        if columns not in ("prefix3", "settings"):
+            raise ValueError("invalid condition columns")
+        payload = {"method": "kmeans6", "columns": columns,
+                   "centers": np.asarray(centers, dtype=np.float64).tolist(),
                    "sensor_mean": np.asarray(sensor_mean, dtype=np.float64).tolist(),
                    "sensor_std": np.asarray(sensor_std, dtype=np.float64).tolist(), "rows": int(rows)}
+        if columns == "settings":
+            payload["settings_mean"] = np.asarray(settings_mean, dtype=np.float64).tolist()
+            payload["settings_std"] = np.asarray(settings_std, dtype=np.float64).tolist()
         self.meta["condition_normalization"] = payload
         self.condition = condition_from_meta(self.meta)
         self.validate()
@@ -236,12 +258,20 @@ class Model:
             raise ValueError("invalid feature matrix")
         scaled = np.clip((x - self.mean) / self.scale, -10, 10)
         if self.condition is not None:
-            settings = x[:, :3]
-            distances = ((settings[:, None, :] - self.condition["centers"][None, :, :]) ** 2).sum(axis=2)
+            cond = self.condition
+            if cond["columns"] == "settings":
+                base = (x[:, -3:] - cond["settings_mean"]) / cond["settings_std"]
+            else:
+                base = x[:, :3]
+            distances = ((base[:, None, :] - cond["centers"][None, :, :]) ** 2).sum(axis=2)
             labels = distances.argmin(axis=1)
             scaled = scaled.copy()
-            scaled[:, 3:] = np.clip(
-                (x[:, 3:] - self.condition["sensor_mean"][labels]) / self.condition["sensor_std"][labels], -10, 10)
+            if cond["columns"] == "settings":
+                scaled[:, :21] = np.clip(
+                    (x[:, :21] - cond["sensor_mean"][labels]) / cond["sensor_std"][labels], -10, 10)
+            else:
+                scaled[:, 3:] = np.clip(
+                    (x[:, 3:] - cond["sensor_mean"][labels]) / cond["sensor_std"][labels], -10, 10)
         return scaled
 
     def forward(self, x):
