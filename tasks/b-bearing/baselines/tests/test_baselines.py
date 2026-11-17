@@ -10,6 +10,14 @@ from baselines.predict import predict
 from baselines.train import train_run
 import numpy as np
 
+try:
+    import scripts.package_baselines  # noqa: F401  # official package generator, not part of this repo
+    _HAVE_PACKAGE_TOOL = True
+except ImportError:
+    _HAVE_PACKAGE_TOOL = False
+
+_PACKAGE_TOOL_SKIP = "scripts.package_baselines 是官方训练包生成工具，不属于本参赛仓库；缺少该脚本时条件跳过，不视为通过"
+
 
 class CPUBaselineTests(unittest.TestCase):
     def arrays(self):
@@ -169,6 +177,7 @@ class CPUBaselineTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'must use minutes'):
                     train_run('B',train,val,root/'wrong-unit',resume=root/'wrong-unit.npz',epochs=1)
 
+    @unittest.skipUnless(_HAVE_PACKAGE_TOOL, _PACKAGE_TOOL_SKIP)
     def test_b_package_delivers_numeric_rul_code_and_weights_without_hidden_data(self):
         from scripts.package_baselines import package
         import zipfile
@@ -190,6 +199,7 @@ class CPUBaselineTests(unittest.TestCase):
                 self.assertIn('--resume',archive.read('TRAINING_GUIDE.md').decode())
             self.assertFalse(report['official_scoring_ready'],'approved target definition does not enable formal scoring')
 
+    @unittest.skipUnless(_HAVE_PACKAGE_TOOL, _PACKAGE_TOOL_SKIP)
     def test_documented_edition_preserves_trained_code_weights_and_data(self):
         from scripts.package_baselines import enrich_documentation, package
         import zipfile

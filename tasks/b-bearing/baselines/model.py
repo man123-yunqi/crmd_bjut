@@ -183,6 +183,7 @@ class Model:
             return
         if self.meta["task"] != "regression":
             raise ValueError("target transform only for regression")
+        old = self.meta.get("target_transform", "identity")
         rng = np.random.default_rng(self.meta["seed"])
         self.params["w2"] = rng.normal(0, math.sqrt(1.0 / self.meta["hidden"]), (self.meta["hidden"], 1))
         self.params["b2"] = np.zeros((1,))
@@ -195,6 +196,7 @@ class Model:
         self.meta["target_mean"] = float(ty.mean())
         self.meta["target_scale"] = max(float(ty.std()), 1.0)
         self.meta["target_transform"] = transform
+        self.meta["migration"] = f"target_transform {old}->{transform}: output layer reinit, Adam reset, target stats recomputed"
         self.validate()
 
     @classmethod
@@ -226,6 +228,7 @@ class Model:
         model.meta["steps"] = 0
         model.meta["parameter_count"] = sum(v.size for v in model.params.values())
         model.meta["widened_from"] = h0
+        model.meta["migration"] = f"widen {h0}->{new_hidden}: Net2Net, first {h0} units copied, new units zero output, Adam reset"
         model.validate()
         return model
 
