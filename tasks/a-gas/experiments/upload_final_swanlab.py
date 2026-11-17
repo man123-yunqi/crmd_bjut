@@ -7,8 +7,8 @@ from pathlib import Path
 
 TASK = Path(__file__).resolve().parents[1]
 PACK = TASK.parents[1] / "竞赛训练包/cpu-a-guide-20261110-v1"
-PARENT = TASK / "runs/acetaldehyde-v3/official_pair_head/checkpoint.npz"
-FOLDER = TASK / "runs/issue5-final-r1"
+PARENT = TASK / "runs/issue5-captain-parent/checkpoint.npz"
+FOLDER = TASK / "runs/issue5-captain-candidate"
 
 
 def digest(path):
@@ -20,7 +20,7 @@ def main():
     parser.add_argument("--commit", required=True, help="Git commit containing the exact trained source")
     args = parser.parse_args()
     report = json.loads((FOLDER / "training.json").read_text())
-    analysis = json.loads((TASK / "runs/issue5-final-analysis.json").read_text())
+    analysis = json.loads((TASK / "runs/issue5-captain-analysis.json").read_text())
     if report["parent_checkpoint_sha256"] != digest(PARENT):
         raise ValueError("parent digest mismatch")
     if report["checkpoint_sha256"] != digest(FOLDER / "checkpoint.npz"):
@@ -35,7 +35,7 @@ def main():
     import swanlab
     run = swanlab.init(workspace="crmd_bjut", project="industrial-self-evolution",
         name="20261117_member2_A_ethylene-conservative-head_s42_r01",
-        description="Backfilled local public validation of a head-only A candidate; captain parent recheck pending",
+        description="Backfilled same-parent public validation of a head-only A candidate; SDK integration pending",
         group="A-gas", job_type="experiment", tags=["A", "member2", "local-public", "candidate"],
         config={"task": "A-gas", "member": "member2", "trained_at_utc": report["created_at"],
                 "backfilled": True, "branch": "feat/a-gas", "commit": args.commit,
@@ -45,7 +45,7 @@ def main():
                 "source_sha256": report["source_sha256"], "configuration": report["configuration"],
                 "cpu_threads": report["cpu_threads_requested"], "training_seconds": report["training_seconds"],
                 "public_validation_selection_bias": "at least five local candidate paths assessed",
-                "decision": "captain-parent recheck pending"},
+                "decision": "same-parent local metric gate passed; SDK integration pending"},
         logdir=str(TASK / "runs/swanlab"), mode="online", on_online_error="raise", public=True)
     candidate = analysis["results"]["candidate"]
     values = {"final/macro_f1": candidate["macro_f1"], "final/accuracy": candidate["accuracy"],
