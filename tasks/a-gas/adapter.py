@@ -86,6 +86,8 @@ def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[st
         cmd += ["--pair-head"]
     if config.get("ethylene_head"):
         cmd += ["--ethylene-head"]
+    if config.get("within_sensor_head"):
+        cmd += ["--within-sensor-head"]
     if config.get("head_only"):
         cmd += ["--head-only"]
     if config.get("label_provenance"):

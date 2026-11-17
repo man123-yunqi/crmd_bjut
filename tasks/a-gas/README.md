@@ -119,3 +119,7 @@ seed=42、batch_size=128，Adam，128→32 tanh→6 softmax。仅训练集参与
 ## Issue #4：乙醇与乙烯候选
 
 此前无条件校正的 1 epoch 版本是历史探索对照，见[旧实验](analysis/ethylene-head-issue4.md)。最终任务书要求下的候选采用默认关闭的 `--ethylene-head --head-only`（适配器配置键 `ethylene_head=true, head_only=true`）：只用授权训练批次拟合相对响应头，并从训练侧五折确定置信边界；原预测最高类别须为乙醇或乙烯才介入。证据不足时拒绝只训练头请求；普通续训跳过新头拟合。队长提供的实际父检查点 SHA256 `ea8dd692…0b67a5` 已在本地复测，公开验证 Macro-F1 **0.923898→0.929653**，绝对提升 **0.005755**，支持数足够的类别均未退化；两次独立重跑摘要一致。此结果仍需队长完成 SDK 接入与公共验收，SwanLab 本轮记录待补。[最终任务书实验、消融和限制](analysis/final-improvement.md)。
+
+## 2026-11-18：第二道相对响应头
+
+在上述实际父文件的已保存候选 `c28f58da…25b29a` 之上，新增默认关闭的 `--within-sensor-head --head-only`。它只用 A 授权训练数据拟合，不更新 MLP 和已有两个头。独立重载保存模型后，公开验证 Accuracy **0.975884→0.979100**、Macro-F1 **0.929653→0.932577**；六类 F1 均未下降。原权重和代码快照保留在 Git 忽略目录，可回退。隐藏测试和平台正式验收尚未完成，SwanLab 新记录待补。[方法、逐类结果、复现与回退](analysis/within-sensor-improvement.md)。
