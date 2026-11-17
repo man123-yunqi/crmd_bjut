@@ -1,6 +1,6 @@
 # issue #5 实验记录：工况条件化（P1 机制）
 
-> 依据 `docs/issue5.md`（A/B/C 模型改进最终任务书，2026-11-17）执行。
+> 依据 GitHub issue #5（A/B/C 模型改进最终任务书，2026-11-17；正文只在 issue，不在仓库）执行。
 > 父模型：`竞赛训练包/cpu-c-guide-20261110-v1/checkpoint.npz`（本地 SHA-256
 > `98ec6e30e38aee56ca15b7d624a8f412226d46fe97b170667a567601c700bc4e`，
 > 与 issue 公布的 `8b69917d…` 不一致，见“限制与风险”）。
@@ -10,8 +10,8 @@
 
 ## 结论
 
-- **机制**：按运行工况对传感器做条件内标准化。对 3 列 `settings` 做 KMeans（k=6，训练集拟合），
-  给每簇 21 个传感器单独计算均值/方差，预测时按样本 settings 所属簇做标准化；网络结构、
+- **机制**：按运行工况对传感器做条件内标准化。对训练集特征矩阵**前 3 列**做 KMeans（k=6，训练集拟合；C 的列序为 sensors(21)+settings(3)，故这 3 列是前 3 个传感器通道），
+  给每簇 21 个传感器通道单独计算均值/方差，预测时按样本前 3 列所属簇做标准化；网络结构、
   损失、优化器、特征 schema 与输出格式都不变。
 - **主候选 cond150**（`--condition-normalize kmeans6`，续训 150 epoch，lr=0.001，batch=256）：
   RMSE **48.5057**、MAE **33.7962**，相对父模型 RMSE 52.8686 改善 **8.25%**，
@@ -30,7 +30,7 @@
   - `CONDITION_METHODS = ("kmeans6",)`；`condition_from_meta(meta)` 严格校验
     `centers (k,3)`、`sensor_mean/sensor_std (k,21)`、`std > 0`、`rows > 0`。
   - `Model.set_condition_normalization(centers, sensor_mean, sensor_std, rows)`；
-    `normalized()` 在全局标准化后按 settings 最近簇重算传感器列，再 `clip(-10, 10)`。
+    `normalized()` 在全局标准化后按前 3 列最近簇重算传感器列（C 中为 sensors[0:3]），再 `clip(-10, 10)`。
   - 保守混合：`blend_from_meta(meta)` / `Model.set_parent_blend(parent, alpha)`，
     父网络权重、父 mean/scale、父 target 缩放全部保存在 `meta.parent_blend` 内，
     预测时 `value = α·新模型 + (1-α)·父模型`，不依赖任何外部文件。
@@ -156,7 +156,7 @@ python3 -m baselines.train --profile C \
 
 | 参数 | 默认 | 作用 | 推荐条件 | 失败条件 |
 | --- | --- | --- | --- | --- |
-| `--condition-normalize` | `none` | 按 settings 的 6 簇工况对 21 个传感器做条件内标准化，统计量只用 train 拟合 | C 任务、24 维回归 schema、settings 分布稳定 | 非回归任务、特征不是 24 维、输入含非有限值 |
+| `--condition-normalize` | `none` | 按特征前 3 列的 6 簇对 21 个传感器通道做簇内标准化（C 中前 3 列 = sensors[0:3]），统计量只用 train 拟合 | C 任务、24 维回归 schema、settings 分布稳定 | 非回归任务、特征不是 24 维、输入含非有限值 |
 | `--parent-blend-alpha` | 关闭 | (0,1] 的新模型/父网络混合，父权重写入 checkpoint，自包含 | 需要压制单台高估尾部、且父模型是未变换未标定的普通网络 | 没有 `--resume`、父模型 schema 不同、父模型带 target_transform/calibration |
 
 两个参数默认关闭，不传时与官方基线一致；队长只需在白名单里透传这两项。
@@ -174,9 +174,9 @@ python3 -m baselines.train --profile C \
 3. **父模型版本**：issue #5 指定父 SHA-256 = `8b69917d…`（100ep，RMSE 51.0736）；
    开发期本地基线父为 `98ec6e30…`（15ep，RMSE 52.8686）。两者不是同一产物。本轮已在官方父上
    完整复测（见 §7），父文件只读、训练前后 SHA 不变；§1–§6 的旧表保留为开发期记录。
-4. **隐藏集漂移**：KMeans 的 settings 簇只在公开训练集上拟合，隐藏评测的工况分布未知；
+4. **隐藏集漂移**：KMeans 的工况代理簇（特征前 3 列，C 中为前 3 个传感器通道）只在公开训练集上拟合，隐藏评测的工况分布未知；
    条件标准化可能放大未知工况的外推误差。长期方案是在 SDK 侧监控
-   settings 到最近簇中心的距离与预测分布，超出训练分布时退回父模型（本报告未实现）。
+   前 3 列到最近簇中心的距离与预测分布，超出训练分布时退回父模型（本报告未实现）。
 5. **未验证方向**：0.5/0.9 分位双头、按 settings 的专家混合、训练侧强制尾部约束均未完成，
    保持与 issue #5 “有限次搜索不证明方向无效”的措辞一致。
 

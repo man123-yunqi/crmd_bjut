@@ -267,7 +267,7 @@ python3 scripts/train_logged.py \
 
 ## issue #4：目标变换与 holdout 标定（未达 1% 线）
 
-依据 `docs/issue4.md`（2026-11-17，改进要求）尝试了「目标变换 + 训练侧 holdout 标定」方向，结论如下。全部实验**只用 public/train 拟合**，public/validation 仅用于评分；父检查点、seed、累加步数、Adam 状态均未改写。
+依据 GitHub issue #4（2026-11-17 改进要求；正文只在 issue，不在仓库）尝试了「目标变换 + 训练侧 holdout 标定」方向，结论如下。全部实验**只用 public/train 拟合**，public/validation 仅用于评分；父检查点、seed、累加步数、Adam 状态均未改写。
 
 ### 方法
 
@@ -311,11 +311,11 @@ python -m baselines.train --profile C --resume "$PKG/checkpoint.npz" \
 
 ## issue #5：工况条件化（P1 机制，2026-11-17）
 
-依据 `docs/issue5.md`，在父模型上验证「运行工况条件化」方向。**默认关闭**，不传参数时与官方基线逐位一致。
+依据 GitHub issue #5（A/B/C 最终任务书），在父模型上验证「运行工况条件化」方向。**默认关闭**，不传参数时与官方基线逐位一致。
 
 ### 机制
 
-- 对训练集 3 列 `settings` 做 KMeans（k=6，固定 seed 42，20k 子采样、25 次迭代），为每簇的 21 个传感器单独计算均值/方差；预测时按样本 settings 的最近簇做条件内标准化（`clip(-10, 10)`）。网络结构、损失、优化器、schema 与输出格式都不变。
+- 对训练集特征矩阵的**前 3 列**做 KMeans（k=6，固定 seed 42，20k 子采样、25 次迭代）。注意 C 的列序是 `sensors(21) + settings(3)`（`flatten` 按 key 排序），因此这 3 列是**前 3 个传感器通道**，不是 settings 三列；settings 仍用全局统计量并参与网络输入。为每簇的 21 个传感器通道单独计算均值/方差，预测时按样本前 3 列的最近簇做簇内标准化（`clip(-10, 10)`）。网络结构、损失、优化器、schema 与输出格式都不变。
 - 可选保守变体：`--parent-blend-alpha α` 把新模型与父网络按 `α·新 + (1-α)·父` 混合；父权重、父 mean/scale 与父 target 缩放全部写入 checkpoint 的 `meta.parent_blend`，自包含、不依赖外部文件。
 
 ### 结果（public/validation，23,049 行）
@@ -359,5 +359,5 @@ python3 -m baselines.train --profile C --resume "$PARENT" \
 
 | 参数 | 默认 | 作用 | 推荐条件 | 失败条件 |
 | --- | --- | --- | --- | --- |
-| `--condition-normalize` | `none` | settings 6 簇工况内传感器标准化，统计量只用 train | C 任务、24 维回归 schema、settings 分布稳定 | 非回归、非 24 维、输入非有限 |
+| `--condition-normalize` | `none` | 前 3 列聚成 6 簇后做簇内传感器标准化（C 中前 3 列 = 前 3 个传感器通道），统计量只用 train | C 任务、24 维回归 schema、settings 分布稳定 | 非回归、非 24 维、输入非有限 |
 | `--parent-blend-alpha` | 关闭 | (0,1] 新模型/父网络混合，父权重自包含写入 checkpoint | 需要压制单台高估尾部，父模型未变换未标定 | 无 `--resume`、schema 不符、父模型带 transform/calibration |
