@@ -14,15 +14,99 @@ for _name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_name] = str(_THREADS)
 import numpy as np
 
+TARGET_TRANSFORMS = ("none", "sqrt", "log1p")
+
+
+def _encode_target(y, transform):
+    y = np.asarray(y, dtype=np.float64)
+    if transform == "none":
+        return y
+    if transform == "sqrt":
+        return np.sqrt(np.maximum(y, 0.0))
+    if transform == "log1p":
+        return np.log1p(np.maximum(y, 0.0))
+    raise ValueError("unsupported target transform")
+
+
+def _decode_target(z, transform):
+    z = np.asarray(z, dtype=np.float64)
+    if transform == "sqrt":
+        return np.maximum(z, 0.0) ** 2
+    if transform == "log1p":
+        return np.expm1(np.maximum(z, 0.0))
+    if transform == "none":
+        return np.maximum(z, 0.0)
+    raise ValueError("unsupported target transform")
+
+
+CONDITION_METHODS = ("kmeans6",)
+
+
+def condition_from_meta(meta):
+    """Return the stored operating-condition normalization or None (old checkpoints)."""
+    stored = meta.get("condition_normalization")
+    if stored is None:
+        return None
+    if not isinstance(stored, dict) or stored.get("method") not in CONDITION_METHODS:
+        raise ValueError("invalid condition normalization")
+    centers = np.asarray(stored.get("centers"), dtype=np.float64)
+    sensor_mean = np.asarray(stored.get("sensor_mean"), dtype=np.float64)
+    sensor_std = np.asarray(stored.get("sensor_std"), dtype=np.float64)
+    if centers.ndim != 2 or centers.shape[1] != 3 or not 2 <= len(centers) <= 64:
+        raise ValueError("invalid condition centers")
+    if sensor_mean.shape != (len(centers), 21) or sensor_std.shape != sensor_mean.shape:
+        raise ValueError("invalid condition sensor statistics")
+    if not np.all(np.isfinite(centers)) or not np.all(np.isfinite(sensor_mean)) or not np.all(np.isfinite(sensor_std)) or np.any(sensor_std <= 0):
+        raise ValueError("invalid condition normalization values")
+    if type(stored.get("rows")) is not int or stored["rows"] <= 0:
+        raise ValueError("invalid condition row count")
+    return {"method": stored["method"], "centers": centers, "sensor_mean": sensor_mean,
+            "sensor_std": sensor_std, "rows": stored["rows"]}
+
+
+def blend_from_meta(meta):
+    """Return the stored conservative parent blend or None."""
+    stored = meta.get("parent_blend")
+    if stored is None:
+        return None
+    if not isinstance(stored, dict):
+        raise ValueError("invalid parent blend")
+    alpha = stored.get("alpha")
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not 0 < alpha <= 1 or not math.isfinite(alpha):
+        raise ValueError("invalid parent blend weight")
+    params = stored.get("params")
+    if not isinstance(params, dict) or set(params) != set(PARAMETERS):
+        raise ValueError("invalid parent blend parameters")
+    tensors = {name: np.asarray(value, dtype=np.float64) for name, value in params.items()}
+    mean = np.asarray(stored.get("mean"), dtype=np.float64)
+    scale = np.asarray(stored.get("scale"), dtype=np.float64)
+    if mean.shape != scale.shape or mean.ndim != 1 or not np.all(np.isfinite(mean)) or not np.all(np.isfinite(scale)) or np.any(scale <= 0):
+        raise ValueError("invalid parent blend normalization")
+    for name in PARAMETERS:
+        if not np.all(np.isfinite(tensors[name])):
+            raise ValueError("invalid parent blend tensor")
+    target_mean = stored.get("target_mean")
+    target_scale = stored.get("target_scale")
+    for value in (target_mean, target_scale):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise ValueError("invalid parent blend target scaling")
+    if target_scale <= 0:
+        raise ValueError("invalid parent blend target scaling")
+    return {"alpha": float(alpha), "params": tensors, "mean": mean, "scale": scale,
+            "target_mean": float(target_mean), "target_scale": float(target_scale)}
+
+
 PARAMETERS = ("w1", "b1", "w2", "b2")
 FORMAT = "contest.cpu-mlp.v1"
 MAX_CHECKPOINT_BYTES = 16 * 1024 * 1024
 
 
 class Model:
-    def __init__(self, task, paths, classes, x, y, *, hidden=32, seed=42, learning_rate=.003, batch_size=128):
+    def __init__(self, task, paths, classes, x, y, *, hidden=32, seed=42, learning_rate=.003, batch_size=128, target_transform="none"):
         if task not in ("classification", "regression") or not 1 <= hidden <= 128:
             raise ValueError("invalid model configuration")
+        if target_transform not in TARGET_TRANSFORMS:
+            raise ValueError("unsupported target transform")
         if x.ndim != 2 or x.shape[1] != len(paths):
             raise ValueError("feature schema mismatch")
         output = len(classes) if task == "classification" else 1
@@ -40,11 +124,22 @@ class Model:
         self.mean = x.mean(axis=0)
         self.scale = x.std(axis=0)
         self.scale[self.scale < 1e-12] = 1
+        if task == "regression":
+            encoded = _encode_target(y, target_transform)
+            target_mean = float(encoded.mean())
+            target_scale = max(float(encoded.std()), 1.0)
+        else:
+            target_mean, target_scale = 0.0, 1.0
         self.meta = {"format": FORMAT, "device": "cpu", "task": task, "paths": paths,
                      "classes": list(classes), "hidden": hidden, "seed": seed, "epochs": 0, "steps": 0,
                      "learning_rate": learning_rate, "batch_size": batch_size, "parameter_count": count,
-                     "target_mean": float(y.mean()) if task == "regression" else 0.0,
-                     "target_scale": max(float(y.std()), 1.0) if task == "regression" else 1.0}
+                     "target_transform": target_transform,
+                     "target_mean": target_mean,
+                     "target_scale": target_scale,
+                     "condition_normalization": None,
+                     "parent_blend": None}
+        self.condition = None
+        self.blend = None
         self.validate()
 
     def validate(self):
@@ -65,6 +160,11 @@ class Model:
             raise ValueError("invalid checkpoint classes")
         if (m["task"] == "classification" and len(classes) < 2) or (m["task"] == "regression" and classes):
             raise ValueError("invalid checkpoint classes")
+        if m.get("target_transform", "none") not in TARGET_TRANSFORMS:
+            raise ValueError("invalid checkpoint target transform")
+        calibration = m.get("target_calibration")
+        if calibration is not None and (not isinstance(calibration, dict) or not isinstance(calibration.get("slope"), (int, float)) or not isinstance(calibration.get("intercept"), (int, float)) or not np.isfinite(calibration["slope"]) or not np.isfinite(calibration["intercept"])):
+            raise ValueError("invalid checkpoint target calibration")
         for name in ("learning_rate", "target_mean", "target_scale"):
             if isinstance(m.get(name), bool) or not isinstance(m.get(name), (float, int)) or not math.isfinite(m[name]):
                 raise ValueError("invalid checkpoint numeric state")
@@ -85,11 +185,64 @@ class Model:
             raise ValueError("checkpoint normalization invalid")
         if any(np.any(value < 0) for value in self.second.values()):
             raise ValueError("invalid Adam second moment")
+        stored_condition = condition_from_meta(m)
+        if (self.condition is None) != (stored_condition is None):
+            raise ValueError("checkpoint condition normalization state mismatch")
+        if stored_condition is not None:
+            for name in ("centers", "sensor_mean", "sensor_std"):
+                if not np.array_equal(self.condition[name], stored_condition[name]):
+                    raise ValueError("checkpoint condition normalization does not match metadata")
+        stored_blend = blend_from_meta(m)
+        if (self.blend is None) != (stored_blend is None):
+            raise ValueError("checkpoint parent blend state mismatch")
+        if stored_blend is not None:
+            if len(stored_blend["mean"]) != input_size:
+                raise ValueError("parent blend feature schema mismatch")
+            for name in ("mean", "scale"):
+                if not np.array_equal(self.blend[name], stored_blend[name]):
+                    raise ValueError("checkpoint parent blend normalization mismatch")
+            for name in PARAMETERS:
+                if self.blend["params"][name].shape != shapes[name] or not np.array_equal(self.blend["params"][name], stored_blend["params"][name]):
+                    raise ValueError("checkpoint parent blend tensors mismatch")
+
+    def set_parent_blend(self, parent, alpha):
+        """Anchor predictions to a stored parent network with weight alpha on this model."""
+        alpha = float(alpha)
+        if not 0 < alpha <= 1:
+            raise ValueError("parent blend weight must be in (0, 1]")
+        if parent.meta.get("paths") != self.meta["paths"] or parent.meta.get("task") != self.meta["task"]:
+            raise ValueError("parent blend schema mismatch")
+        if parent.meta.get("target_transform", "none") != "none" or parent.meta.get("target_calibration"):
+            raise ValueError("parent blend does not support transformed or calibrated parents")
+        payload = {"alpha": alpha,
+                   "params": {name: parent.params[name].tolist() for name in PARAMETERS},
+                   "mean": parent.mean.tolist(), "scale": parent.scale.tolist(),
+                   "target_mean": parent.meta["target_mean"], "target_scale": parent.meta["target_scale"]}
+        self.meta["parent_blend"] = payload
+        self.blend = blend_from_meta(self.meta)
+        self.validate()
+
+    def set_condition_normalization(self, centers, sensor_mean, sensor_std, rows):
+        """Enable operating-condition sensor normalization from training-only statistics."""
+        payload = {"method": "kmeans6", "centers": np.asarray(centers, dtype=np.float64).tolist(),
+                   "sensor_mean": np.asarray(sensor_mean, dtype=np.float64).tolist(),
+                   "sensor_std": np.asarray(sensor_std, dtype=np.float64).tolist(), "rows": int(rows)}
+        self.meta["condition_normalization"] = payload
+        self.condition = condition_from_meta(self.meta)
+        self.validate()
 
     def normalized(self, x):
         if x.ndim != 2 or x.shape[1] != len(self.meta["paths"]) or not np.all(np.isfinite(x)):
             raise ValueError("invalid feature matrix")
-        return np.clip((x - self.mean) / self.scale, -10, 10)
+        scaled = np.clip((x - self.mean) / self.scale, -10, 10)
+        if self.condition is not None:
+            settings = x[:, :3]
+            distances = ((settings[:, None, :] - self.condition["centers"][None, :, :]) ** 2).sum(axis=2)
+            labels = distances.argmin(axis=1)
+            scaled = scaled.copy()
+            scaled[:, 3:] = np.clip(
+                (x[:, 3:] - self.condition["sensor_mean"][labels]) / self.condition["sensor_std"][labels], -10, 10)
+        return scaled
 
     def forward(self, x):
         hidden = np.tanh(x @ self.params["w1"] + self.params["b1"])
@@ -102,7 +255,8 @@ class Model:
         if y.shape != (len(x),) or not len(x):
             raise ValueError("target shape mismatch")
         if self.meta["task"] == "regression":
-            target = (y - self.meta["target_mean"]) / self.meta["target_scale"]
+            encoded = _encode_target(y, self.meta.get("target_transform", "none"))
+            target = (encoded - self.meta["target_mean"]) / self.meta["target_scale"]
         else:
             if np.any(y < 0) or np.any(y >= len(self.meta["classes"])):
                 raise ValueError("unknown class")
@@ -156,7 +310,19 @@ class Model:
             logits -= logits.max(axis=1, keepdims=True)
             result = np.exp(logits)
             return result / result.sum(axis=1, keepdims=True)
-        return np.maximum(0, logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"])
+        value = logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"]
+        value = _decode_target(value, self.meta.get("target_transform", "none"))
+        calibration = self.meta.get("target_calibration")
+        if calibration:
+            value = np.maximum(value * calibration["slope"] + calibration["intercept"], 0.0)
+        if self.blend is not None:
+            parent = self.blend
+            scaled = np.clip((x - parent["mean"]) / parent["scale"], -10, 10)
+            hidden = np.tanh(scaled @ parent["params"]["w1"] + parent["params"]["b1"])
+            parent_logits = hidden @ parent["params"]["w2"] + parent["params"]["b2"]
+            parent_value = np.maximum(parent_logits[:, 0] * parent["target_scale"] + parent["target_mean"], 0.0)
+            value = parent["alpha"] * value + (1.0 - parent["alpha"]) * parent_value
+        return value
 
     def save(self, path):
         self.validate()
@@ -192,6 +358,8 @@ class Model:
             model.first = {k: arrays["adam_first_" + k].copy() for k in PARAMETERS}
             model.second = {k: arrays["adam_second_" + k].copy() for k in PARAMETERS}
             model.mean, model.scale = arrays["mean"].copy(), arrays["scale"].copy()
+            model.condition = condition_from_meta(model.meta)
+            model.blend = blend_from_meta(model.meta)
         model.validate()
         return model
 

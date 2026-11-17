@@ -215,7 +215,7 @@ python3 tasks/c-engine/experiments/run_experiments.py \
   **RMSE 51.07364086724177 / MAE 36.68510290083291**。
 - `experiments/nasa.py`：输入形状 / 有限性 / 非空校验、溢出保护、按 meta 分组向量化、诊断表生成。
 - `adapter.py`：入口文件检查、路径与参数校验、原子写 `checkpoint.parent.json`、子进程返回值检查。
-- 16 个 NASA 单元测试 + 官方 9 个基线测试 + `ruff check --select E,F,W,B --line-length 120` 零问题：
+- 24 个单元测试（16 个 NASA + 8 个条件化/父锚定）+ 官方 9 个基线测试 + `ruff check --select E,F,W,B --line-length 120` 零问题：
 
 ```bash
 python3 -m unittest discover -s tasks/c-engine/tests
@@ -259,6 +259,105 @@ python3 scripts/train_logged.py \
 - `experiments/retrain_chain.py`：三轮 accept/reject 闭环、真实门禁与父 SHA 链
 - `experiments/failure_fixture.py`：训练中断/失败夹具与子进程行为说明
 - `tests/test_nasa.py`：NASA 分数、分组报告与诊断输出的 16 个单元测试
+- `tests/test_condition.py`：工况条件化与父锚定的 8 个单元测试
 - `analysis/error-analysis.md`：一页误差分析（子集 / RUL 区间 / 灾难样本）
 - `analysis/results.{json,md}`、`analysis/diagnostics.md`：实验原始结果
 - `analysis/seed-variance.{json,md}`、`analysis/budget-table.md`、`analysis/retrain-chain.{json,md}`：seed、预算、续训链证据
+- `analysis/issue5-experiments.md`：工况条件化（P1 机制）的完整实验记录
+
+## issue #4：目标变换与 holdout 标定（未达 1% 线）
+
+依据 `docs/issue4.md`（2026-11-17，改进要求）尝试了「目标变换 + 训练侧 holdout 标定」方向，结论如下。全部实验**只用 public/train 拟合**，public/validation 仅用于评分；父检查点、seed、累加步数、Adam 状态均未改写。
+
+### 方法
+
+- 目标变换（新增 `--target-transform`，默认 `none`）：训练目标改为 `sqrt(RUL)` 或 `log1p(RUL)`，标准化与损失都在变换空间进行，预测时反变换并截断为非负。`sqrt` 适合压住低 RUL 段的正偏差，`log1p` 压得更狠但会把高 RUL 段拉低。
+- 训练侧标定（新增 `--target-calibration linear_holdout`，默认关闭）：训练结束后在**留出训练发动机**（样本 ID 中 `unit % 4 == 0`，共 27,821 行）上拟合单调线性映射 `y ≈ a·p + b`，写进 checkpoint 的 `meta.target_calibration`，预测阶段自动应用。不使用 validation 拟合，也不改动预测的输入/输出 schema。
+- 两个参数都不传时，训练与预测行为与官方基线逐位一致（回归见下）。
+
+### 结果（public/validation，23,049 行）
+
+| 配置 | 训练 | 原始 RMSE | 标定后 RMSE | MAE | low | mid | high |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 父模型 | — | 52.8686 | — | 38.8998 | 37.41 | 41.33 | 72.93 |
+| sqrt, 300ep, lr 0.0007, b256 | ~130s | 51.3138 | 50.8530 | 36.8713 | 33.40 | 41.87 | 70.21 |
+| sqrt, 200ep, lr 0.0007, b128 | ~52s | 51.0122 | 50.8083 | 36.8582 | 33.35 | 42.00 | 70.05 |
+| sqrt, 200ep, lr 0.0007, b64 | ~67s | 51.1353 | **50.7476** | 36.7055 | 32.96 | 42.46 | 69.82 |
+| sqrt, 400ep, lr 0.0005, b64 | ~130s | — | 52.7284 | 38.1197 | 33.55 | 45.56 | 71.98 |
+| log1p, 100ep, lr 0.001, b256 | ~21s | 52.8361 | — | 36.1240 | 26.11 | 38.69 | 79.08 |
+
+> 分组定义：按 validation 真实 RUL 三分位切 `low/mid/high`，与 Harness 门禁同口径。验收上限：high ≤ 72.93×1.05 = 76.58、mid ≤ 43.40、low ≤ 39.28。
+
+### 结论
+
+1. **最优可行候选 = sqrt + 200ep/lr 0.0007/b64 + holdout 线性标定，RMSE 50.7476**（相对 51.0736 改善 0.64%），三组均满足 ≤5% 退化（low 32.96、mid 42.46、high 69.82），高估率由 0.572 降到 0.638（标定后略升，说明尾部被拉回但低 RUL 段不再被系统性压低）。
+2. **未达到 issue #4 的 1% 通过线 50.5629**，差距 0.185。目标变换单独使用只能到 51.31–51.51；log1p 会牺牲高 RUL 段（high 79.08，超出组限）；单纯标定会把 mid 抬高；400ep/lr 0.0005 训练不稳（52.73）。
+3. 标定收益存在“自评”成分：用偶数/奇数发动机分半训练做 out-of-fold 校验时，跨模型可迁移的斜率只有 1.014（全量模型留出段上拟合到 1.023），说明线性映射的可迁移部分有限，不能据此宣称稳定突破。
+4. 未采用的路（供队长决策）：按 settings 工况分群输出偏置/专家混合（issue 方向②）、0.5/0.9 分位双头（方向④）。方向② 在父模型上做过 settings 线性校正，validation 52.3360，仍不足以过线。
+
+### 复现
+
+```bash
+cd tasks/c-engine
+PKG="../../竞赛训练包/cpu-c-guide-20261110-v1"
+python -m baselines.train --profile C --resume "$PKG/checkpoint.npz" \
+  --train "$PKG/public/train.jsonl" --validation "$PKG/public/validation.jsonl" \
+  --epochs 200 --learning-rate 0.0007 --batch-size 64 \
+  --target-transform sqrt --target-calibration linear_holdout \
+  --output runs/issue4-best
+```
+
+回归（VM，Python 3.12.3 / NumPy 1.26.4）：`python -m unittest discover -s tasks/c-engine/tests -v`、`(cd tasks/c-engine && python -m unittest discover -s baselines/tests -v)`、`python scripts/check_adapter.py c-engine` 全部通过；父检查点仍输出 `rmse=52.8685725661115`、`predict={"outputs":{"value":178.08005288179857}}`，即不改参数时与官方一致。
+
+## issue #5：工况条件化（P1 机制，2026-11-17）
+
+依据 `docs/issue5.md`，在父模型上验证「运行工况条件化」方向。**默认关闭**，不传参数时与官方基线逐位一致。
+
+### 机制
+
+- 对训练集 3 列 `settings` 做 KMeans（k=6，固定 seed 42，20k 子采样、25 次迭代），为每簇的 21 个传感器单独计算均值/方差；预测时按样本 settings 的最近簇做条件内标准化（`clip(-10, 10)`）。网络结构、损失、优化器、schema 与输出格式都不变。
+- 可选保守变体：`--parent-blend-alpha α` 把新模型与父网络按 `α·新 + (1-α)·父` 混合；父权重、父 mean/scale 与父 target 缩放全部写入 checkpoint 的 `meta.parent_blend`，自包含、不依赖外部文件。
+
+### 结果（public/validation，23,049 行）
+
+**官方父模型复测（issue #5 指定父 SHA-256 = `8b69917de28ba7768aa24f09c73fa4d61dbc10a4571fe1c9cab2ea6e95ea964e`）**
+
+| 变体 | RMSE | MAE | NASA | 高估率 | 正误差 P95 | P99 | 最大正误差 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 官方父模型（100ep） | 51.0736 | 36.6851 | 165,117 | 0.5604 | 80.7 | 106.1 | 189.2 |
+| 同父续训 150ep（无条件化，消融） | 51.6860 | 36.7189 | 261,600 | 0.5360 | 81.0 | 109.6 | 199.3 |
+| 条件化 50ep | 48.6878 | 34.0271 | — | — | — | — | — |
+| 条件化 100ep | 48.5171 | 34.0490 | — | — | — | — | — |
+| **条件化 150ep（主候选）** | **48.4946** | **33.7794** | 1,038,872 | 0.5430 | 75.9 | 115.8 | 222.9 |
+| 条件化 150ep + 父锚定 0.75（部署备选） | 48.4357 | 33.7752 | 208,460 | 0.5600 | 75.1 | 110.3 | 209.7 |
+
+- 通过线 ≤ 50.5629（相对官方父 ≥1%）：主候选 48.4946，改善 **5.05%**。
+- target 分组（门禁同口径，切点 72/145）：官方父 33.71 / 40.04 / 71.61 → cond150 **28.37 / 39.26 / 68.92**（三组全部改善，单组相对恶化 0%，门禁上限 5%）。
+- FD 子集：父 39.24 / 40.19 / 50.54 / 62.37 → cond150 37.05 / 38.77 / 45.93 / 59.59。
+- 消融：同一官方父续训 150ep、不做条件化仍为 51.6860，说明收益来自工况条件化，不是多训 50 epoch。
+- 确定性：cond150 两次独立运行 checkpoint SHA 一致（`sha256:6f5bf0cbc75aaebf…`），单线程 46.0–47.0 s；父文件训练前后 SHA 不变（8b69917d…）。
+- 尾部风险：FD003 unit 73 在 cond150 上仍被严重高估（最大正误差 222.9，NASA 均值 1,038,872）；父锚定 0.75 可把 NASA 压回 208,460 且 RMSE 更低（48.4357），但 α 在 validation 上选定、存在选择偏差，只作为部署备选。
+- 与早期开发期结果的一致性：用 15ep 本地基线父（`98ec6e30…`，RMSE 52.8686）时 cond150 = 48.5057；换官方父后 48.4946，机制结论不变。
+
+### 复现
+
+```bash
+cd tasks/c-engine
+PARENT="/path/to/parents/C-parent-8b69917d/checkpoint.npz"   # 使用前先校验 SHA-256 = 8b69917d…
+PKG="../../竞赛训练包/cpu-c-guide-20261110-v1"
+export BASELINE_CPU_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+python3 -m baselines.train --profile C --resume "$PARENT" \
+  --train "$PKG/public/train.jsonl" --validation "$PKG/public/validation.jsonl" \
+  --epochs 150 --learning-rate 0.001 --batch-size 256 \
+  --condition-normalize kmeans6 --output runs/cond150-official
+# 期望 rmse=48.494566…, mae=33.779416…
+```
+
+完整表格、α 敏感性、epoch 敏感性、参数表与限制见 `analysis/issue5-experiments.md`。
+
+### 给队长的参数表
+
+| 参数 | 默认 | 作用 | 推荐条件 | 失败条件 |
+| --- | --- | --- | --- | --- |
+| `--condition-normalize` | `none` | settings 6 簇工况内传感器标准化，统计量只用 train | C 任务、24 维回归 schema、settings 分布稳定 | 非回归、非 24 维、输入非有限 |
+| `--parent-blend-alpha` | 关闭 | (0,1] 新模型/父网络混合，父权重自包含写入 checkpoint | 需要压制单台高估尾部，父模型未变换未标定 | 无 `--resume`、schema 不符、父模型带 transform/calibration |
