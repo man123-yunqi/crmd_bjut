@@ -117,3 +117,9 @@ python3 experiments/analyze_final.py --parent PARENT.npz \
 已完成本地测试：新头支持不足、训练侧证据不足、旧头读取、损坏检查点拒绝、保存重载、后续续训、异常输入、唯一最高分和单行及时输出。新功能 2/2、既有 A 任务 11/11、A 基线 9/9、公共单测 13/13、A 适配器检查通过，均退出码 0。任务书列出的 `scripts/test_sdk_offline.py` 在当前仓库不存在，命令退出码 1（文件不存在），未作为通过项；没有修改公共脚本。`real_model_calls=0`，没有声称 PyTRiO 参与。公开验证已用于比较至少五种本地候选路径，存在选择偏差；有限次失败不推断方法普遍无效。
 
 已有公开基准与历史实验记录：[p10 基线](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/nw3u8nn3)、[lr001](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/4diyicqb)、[balanced 失败对照](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/r00rhwge)。本轮最终候选及消融的 SwanLab 上传**待完成**：Linux SDK 连接 `api.swanlab.cn` 返回 `No route to host`，不能把本地记录或 run 创建尝试写成 FINISHED。恢复联网后需按真实训练时间补传，并在未登录窗口核验直接链接。数据、权重、密钥和运行产物均不入 Git。
+
+## SDK 1.0.2 追加核对（2026-11-17）
+
+规则页提供的 `contest-harness-sdk-1.0.2.tar.gz` SHA-256 为 `c676c8beeef69cece9cbec5a633d05dbb9832eb22b6f761913f2315bd1f85133`，本地下载包核对一致。官方 SDK 的 `tests.test_sdk`、`tests.test_contract_regressions`、`tests.test_transport_regressions` 在 Ubuntu 24.04 / Python 3.12.3 下共 15/15 通过。保存的 A 候选经 `adapter.predict` 重载后，拿一条公开验证样本的输出交给 SDK 1.0.2 的 `normalize_output("classification", ...)`，通过六个标签、有限区间分数和唯一最高分校验；该行六个分数之和为 1。A 基线 9/9、新头 2/2、A 任务 11/11 亦重新通过。这只是 SDK 输出合同的局部检查，不等于公共 `describe/train/predict` 全链或赛事宿主验收。
+
+补传脚本 `experiments/upload_final_swanlab.py` 已显式关闭 SwanLab 0.10.5 默认的终端、Git、运行环境、依赖、硬件及监控自动采集，只准备上传上述授权指标、配置与摘要。2026-11-17 再次尝试在线补传时，初始化阶段仍因到 `api.swanlab.cn:443` 的 `No route to host` 退出码 1；公开项目尚无本轮最终候选 run。未改公共网络或越过队长的 SDK、镜像与平台提交权限。
