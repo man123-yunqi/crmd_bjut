@@ -73,7 +73,7 @@ def metrics(model, data):
 
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
-              hidden=None, log1p=False, asym=1.0, weight_decay=0.0, save_best=False):
+              hidden=None, log1p=False, asym=1.0, weight_decay=0.0, save_best=False, selection_path=None):
     # 参数校验在任何副作用（建目录/加载模型/迁移）之前
     asym = _validate_asym(asym)
     weight_decay = _validate_weight_decay(weight_decay)
@@ -102,8 +102,11 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     classes = config.get("classes", [])
     train = read_dataset(train_path, config["task"], classes)
     validation = read_dataset(validation_path, config["task"], classes, train["paths"])
+    selection = read_dataset(selection_path, config["task"], classes, train["paths"]) if selection_path else None
     if set(train["ids"]) & set(validation["ids"]):
         raise ValueError("training and validation sample IDs overlap")
+    if selection is not None and (set(train["ids"]) & set(selection["ids"]) or set(validation["ids"]) & set(selection["ids"])):
+        raise ValueError("selection set must not overlap train or validation IDs")
     parent = checkpoint_digest(resume) if resume else None
     parent_state = None
     migration = []
@@ -178,11 +181,13 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         val_metrics = metrics(model, validation)
         records.append({"epoch": model.meta["epochs"], "step": model.meta["steps"], "loss": loss,
                         "validation": val_metrics})
-        if save_best and val_metrics["rmse"] < best_rmse:
-            best_rmse = val_metrics["rmse"]
-            best_epoch = model.meta["epochs"]
-            best_metrics = val_metrics
-            _save_checkpoint(model, best_tmp_path)
+        if save_best:
+            sel_metrics = metrics(model, selection) if selection is not None else val_metrics
+            if sel_metrics["rmse"] < best_rmse:
+                best_rmse = sel_metrics["rmse"]
+                best_epoch = model.meta["epochs"]
+                best_metrics = sel_metrics
+                _save_checkpoint(model, best_tmp_path)
     duration = time.monotonic() - started
     if not records:
         raise ValueError("at least one training epoch is required")
@@ -215,7 +220,8 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                   "validation_before": validation_before, "validation_after": records[-1]["validation"],
                   "validation_best": ({"epoch": best_epoch, "mae": best_metrics["mae"], "rmse": best_metrics["rmse"]} if save_best and best_metrics else None),
                   "save_best": save_best,
-                  "selection_note": ("best epoch selected on the public validation set; this is selection bias, not an unbiased generalization estimate" if save_best else None),
+                  "selection_source": ("training-side selection set" if (save_best and selection is not None) else ("public validation (selection bias)" if save_best else None)),
+                  "selection_note": ("best epoch selected on the training-side selection set; public validation used only for final measurement" if (save_best and selection is not None) else ("best epoch selected on the public validation set; this is selection bias, not an unbiased generalization estimate" if save_best else None)),
                   "configuration": {"hidden": model.meta["hidden"], "activation": "tanh", "optimizer": "Adam",
                       "adam_beta1": .9, "adam_beta2": .999, "adam_epsilon": 1e-8, "gradient_clip_norm": 5.0,
                       "feature_clip": [-10.0, 10.0], "normalization": "initial_training_mean_std",
@@ -260,7 +266,8 @@ def main():
     parser.add_argument("--log1p", action="store_true", help="use log(RUL+1) target transform")
     parser.add_argument("--asym", type=float, default=1.0, help="overestimate penalty coefficient (>=1; 1=symmetric)")
     parser.add_argument("--weight-decay", type=float, default=0.0, help="L2 weight decay (>=0)")
-    parser.add_argument("--save-best", action="store_true", help="also save the checkpoint at the best public-validation epoch (selection bias)")
+    parser.add_argument("--save-best", action="store_true", help="also save the checkpoint at the best selection epoch")
+    parser.add_argument("--selection", help="training-side selection JSONL (held-out bearing) used to pick the best epoch; avoids public-validation selection bias")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
         parser.error("epochs must be in 1..10000")
@@ -270,7 +277,7 @@ def main():
         epochs=args.epochs, learning_rate=args.learning_rate, batch_size=args.batch_size, seed=args.seed,
         stage_id=args.stage_id, label_provenance=args.label_provenance,
         hidden=args.hidden, log1p=args.log1p, asym=args.asym, weight_decay=args.weight_decay,
-        save_best=args.save_best)
+        save_best=args.save_best, selection_path=args.selection)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 
