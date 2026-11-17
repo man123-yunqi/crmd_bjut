@@ -44,6 +44,8 @@ python3 scripts/check_adapter.py c-engine
 1. 主指标 RMSE 最优：`lr=0.001` 再训 200 epoch（累计 215）→ 52.869 → **51.004**（-3.5%）；
    再训 100 epoch（累计 115）→ **51.074**（-3.4%）。两者只差 0.07，主推 **100 epoch**：
    200 epoch 在 FD003 出现「真实 88–130、预测 284–324」的严重高估，NASA 反而变差。
+   同一协议下的 40 / 60 epoch 分别为 51.319 / 51.768，均劣于 100 epoch（见预算表），
+   所以 100 epoch 是当前预算下的最优可行点，而不是“越多越好”。
 2. RMSE 与 NASA 分数方向不完全一致：NASA 最低是 **batch=64、lr=0.001、60 epoch** →
    **142,927（-43.4%）**，RMSE 51.282 也接近最优，是「RMSE 与 NASA 兼顾」的备选。
 3. NASA 分数由真实 RUL 200+ 的 FD004 长寿命发动机主导（基线占 **96.3%**，e200 降到 76.0%），
@@ -88,35 +90,85 @@ python3 -m harness.cli run  --config configs/harness-c.member.json \
 candidate RMSE **51.0736** / MAE 36.6851、gate accepted（最差分组 `target:high` 仍在限内）、训练 32.8 s。
 `retrain`（profile 的 0.002）与 `retrain_lower_lr`（0.001）的分叉在 `harness/actions.py`，闭环须走后者。
 
-自动规则的缺口（需队长侧改，成员不动 `harness/`、`configs/`）：`harness/llm.py::rule_diagnosis`
-在“仅漂移、无劣化”时返回 `retrain`（lr=0.002），只有劣化超过阈值一半才走 `retrain_lower_lr`（0.001）。
-为了让 C 的闭环稳定用最优学习率，建议给 `retrain` 增加学习率覆盖：
+SDK 口径（11/17 更新，以此为准）：队长已在 `harness/sdk_runner.py:106-108` 把 C 的 retrain
+基准学习率设为 **0.001**，`retrain_lower_lr` 再乘 `lower_lr_factor=0.5` → **0.0005**。
+旧本地 CLI 的 profile 学习率 0.002（`baselines/configs/C.json`）只影响 `harness/actions.py`
+直接读 profile 的旧路径，不再代表 SDK 行为。README 此前“retrain 仍是 0.002、建议给 retrain
+增加学习率覆盖”的提示已过期；该问题在 SDK 中已修正，**不需要再改 `harness/`、`configs/`**。
+学习率必须看每次决策里实际执行的 `learning_rate`，不能按动作名猜。
 
-```json
-// configs/harness-c.member.json（队长改）
-"actions": {"retrain_epochs": 100, "more_epochs": 100, "lower_lr_factor": 0.5,
-            "retrain_learning_rate": 0.001}
-```
+## 精度—耗时—高估风险（2026-11-17，issue #3）
 
-```python
-# harness/actions.py（队长改）
-return {"name": canonical_name,
-        "epochs": int(settings.get("retrain_epochs", 3)),
-        "learning_rate": float(settings.get("retrain_learning_rate", base_lr))}
-```
+同一父检查点、同一 seed、lr=0.001、batch=256，仅改 epoch；完整表（1 线程/4 线程标签、按 RUL 区间与
+FD 子集）见 `analysis/budget-table.md`，原始计时与参数 SHA-256 见 `analysis/budget-{4t,1t}.json`。
 
-## 运行时间
+| 线程/限额 | epoch | 训练中位/最大 (s) | 验证 predict (s) | RMSE | MAE | 高估率 | 正误差 P95/P99 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 4t / taskset 0-3 | 40 | 6.5 / 6.5 | 0.02 | 51.3193 | 37.3223 | 56.8% | 80.5 / 106.3 |
+| 4t / taskset 0-3 | 60 | 9.6 / 10.0 | 0.02 | 51.7675 | 37.6226 | 57.8% | 82.8 / 108.6 |
+| **4t / taskset 0-3** | **100** | **16.2 / 16.4** | 0.02 | **51.0736** | **36.6851** | 56.0% | 80.7 / 106.1 |
+| 4t / taskset 0-3 | 200 | 33.2 / 33.2 | 0.03 | 51.0044 | 36.7804 | 59.1% | 81.4 / 108.3 |
+| 1t（正式镜像口径）/ taskset 0 | 100 | 15.6 / 18.7 | 0.03 | 51.0736 | 36.6851 | 56.0% | 80.7 / 106.1 |
 
-| 环境 | 配置 | 耗时 |
-| --- | --- | --- |
-| 4 核 / `BASELINE_CPU_THREADS=4` / `taskset -c 0-3` | lr=0.001 × 100 ep（113,089 行） | 25–28 秒 |
-| 4 核 / 同上 | 60 ep + batch 64 | 36–42 秒 |
-| 6 vCPU（VM） | 18 组全量复跑 | 331 秒 |
-| 6 vCPU（VM，Harness 闭环） | retrain_lower_lr 100 ep | 32.8 秒 |
+- 单 BLAS 线程与 4 线程差异在噪声内（16.2 vs 16.2 s 中位，1t 三次 15.6/18.7 极值），
+  说明 MLP 小批量下线程数不是瓶颈；正式镜像按单线程计时即可，不存在“线程导致超时”。
+- 三个预算里 100 epoch 最优：40 / 60 更省时但 RMSE 更差；**60 epoch 甚至劣于 40**，短线不单调，
+  所以不能把“更少 epoch”默认当成降级方案。
+- 200 epoch 用双倍时间只换来 0.07 RMSE，且高估率升到 59.1%、FD003 高估率 69.1%，不采用。
+- 计时噪声：同一 100 epoch 配置在不同批次为 **15.6–27.8 s**；不同批次、不同线程的秒数不可直接比较。
+  60 epoch + batch=64 仍只作 NASA 指标对照，不是“更快的降级配置”（它本身更慢：36–42 s）。
+- 没有找到同时满足“显著更快 + 指标可接受”的替代配置；若平台预算收紧，优先建议缩短验证/上报开销，
+  而非降低 epoch。复现：`budget_table.py --tag 4t/1t` + `--report`（3 次重复的中位数/最大值）。
+
+## 高估尾部（issue #3）
+
+主推 100 epoch 的误差口径：`error = pred - true`，正值 = 高估；分位数取自**正误差子集**，不是全样本。
+
+- 整体：高估率 56.0%，正误差 P95 **80.7**、P99 **106.1**、最大 **189.2** 循环。
+- 按真实 RUL：50–100 区间高估率 **85.5%**（P95 88.2）；0–50 高估率 64.1%；100–150 67.9%；
+  150–200 30.2%；200+ 只有 7.3% 高估但 RMSE 97.65（普遍低估），即预测整体被压缩在约 40–190。
+- 按 FD：FD003 最高估（61.0%，最大 189.2），FD004 RMSE 最高 62.37。
+- 已知严重高估样本仍集中在 FD004 长寿命发动机（真实 397–434 → 预测 120–190）；
+  这是训练集 RUL 上限压缩导致的系统性低估尾，不是随机噪声。
+- 该统计只作风险证据，不改成硬门禁；阈值与取舍由队长按平台预算决定。
+
+## 三轮续训与候选拒绝链（issue #3）
+
+`experiments/retrain_chain.py` 用**真实** `harness.gates.compare`（rmse/lower/min_delta 0.01/
+max_group_delta 0.05/max_train_seconds 900）和 `harness/_worker.py` 的 target 三分位分组，
+从密封父检查点连续跑三轮；候选检查点默认跑完即删（不入库）。
+
+| 轮 | 父 | 父 SHA-256 | 动作 | 实际 lr | epochs | 累计 | RMSE | 相对父 | 门禁 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| r1 | 密封 checkpoint | `abe506d33053` | retrain | 0.001 | 100 | 115 | 51.0736 | +3.40% | accept |
+| r2 | r1 | `647f815e2fd7` | retrain_lower_lr | 0.0005 | 100 | 215 | 50.7599 | +0.61% | reject |
+| r3 | r1（实际选中父模型） | `647f815e2fd7` | retrain | 0.001 | 100 | 215 | 51.0044 | +0.14% | reject |
+
+- 第二轮绝对 RMSE 反而更好（50.7599），但 +0.61% < `min_delta=1%`，按现行门禁必须拒绝；
+  这说明门禁偏保守，能防“为微小公开增益换风险”。是否放宽是队长决定，成员不动门禁。
+- 第三轮证明拒绝后仍从**实际选中的父模型**（r1）续训，而不是从被拒候选继续；父 SHA 与 r1 候选一致。
+- 同份公开投影连续三轮只证明状态与续训路径，不等于多个未知私有批次。
+
+## 预算不足与中断夹具（issue #3）
+
+`experiments/failure_fixture.py` 在真实训练跑到一半时 SIGKILL，并检查四条不可破坏的约束：
+
+- 子进程非零退出（SIGKILL → -9）；
+- 输出目录不会写出 `checkpoint.npz`（半成品不会被当成成功候选）；
+- 父检查点 SHA-256 前后一致（失败轮不修改父模型）；
+- `Model.load` 对不完整目录直接抛错（预测端读不到半成品）。
+
+本地实测：`killed_while_running=true`、`returncode=-9`、`artifacts=[]`、父 SHA 不变、
+`incomplete_load_error="ValueError: checkpoint must be a regular file no larger than 16 MiB"`。
+失败后的状态保留、轮次结束与父产物沿用属于公共 SDK 职责；本夹具与子进程行为说明供队长接入。
 
 ## 线程与确定性
 
-- 固定 `BASELINE_CPU_THREADS=4`（容器 4 核），同一配置连跑两次 RMSE 与参数 SHA-256 均一致。
+- 种子 42/43/44 只用于**离线敏感性**（只改 RNG 批次顺序，不改特征/归一化）；
+  正式续训固定父模型原始 seed 42、累计 epoch 与 Adam 状态，**不得**通过改写父检查点 seed
+  追求更好结果；"普通续训"与"离线扰动实验"两种口径分开报告。
+- 同一配置连跑两次参数 SHA-256 一致（`budget_table.py` 每次重复运行都校验；`seed_variance.py
+  --repeat` 亦同）。
 - 以上验证均走官方 `baselines` 训练入口，未改 `harness/`、`configs/`、`docs/`。
 
 ## NASA 分数实现
@@ -202,6 +254,11 @@ python3 scripts/train_logged.py \
 
 - `experiments/nasa.py`：NASA 分数与分区间报告
 - `experiments/run_experiments.py`：18 组变体实验（13 组超参 + 2 组非对称损失 + 3 组加权），`--only` 支持子集复跑
+- `experiments/seed_variance.py`：前两名配置的多 seed 敏感性 + 重复运行确定性
+- `experiments/budget_table.py`：精度—耗时—高估尾部对照（1t/4t 标签 + `--report` 合并）
+- `experiments/retrain_chain.py`：三轮 accept/reject 闭环、真实门禁与父 SHA 链
+- `experiments/failure_fixture.py`：训练中断/失败夹具与子进程行为说明
 - `tests/test_nasa.py`：NASA 分数、分组报告与诊断输出的 16 个单元测试
 - `analysis/error-analysis.md`：一页误差分析（子集 / RUL 区间 / 灾难样本）
 - `analysis/results.{json,md}`、`analysis/diagnostics.md`：实验原始结果
+- `analysis/seed-variance.{json,md}`、`analysis/budget-table.md`、`analysis/retrain-chain.{json,md}`：seed、预算、续训链证据
