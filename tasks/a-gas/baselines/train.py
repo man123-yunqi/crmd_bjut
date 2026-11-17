@@ -19,6 +19,13 @@ except ImportError:
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
+PAIR_HEAD_MIN_TRAIN_PER_CLASS = 20
+
+
+def pair_head_source_counts(labels, classes):
+    """Count the two source classes by name, regardless of class order."""
+    return {name: int(np.count_nonzero(labels == classes.index(name)))
+            for name in ("Ethanol", "Acetaldehyde")}
 
 
 def metrics(model, data):
@@ -96,11 +103,19 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         raise ValueError("epochs must be in 1..10000")
     initial_steps, initial_epochs = model.meta["steps"], model.meta["epochs"]
     validation_before = metrics(model, validation)
+    pair_head_counts = None
+    pair_head_action = "retained_without_refit" if "pair_head" in model.meta else "not_requested"
     if pair_head:
         if config["profile"] != "A":
             raise ValueError("pair head is only defined for task A")
-        model.meta["pair_head"] = fit_pair_head(train["x"], train["y"], classes)
-        model.validate()
+        pair_head_counts = pair_head_source_counts(train["y"], classes)
+        if min(pair_head_counts.values()) >= PAIR_HEAD_MIN_TRAIN_PER_CLASS:
+            model.meta["pair_head"] = fit_pair_head(train["x"], train["y"], classes)
+            model.validate()
+            pair_head_action = "fitted_from_current_train"
+        else:
+            pair_head_action = ("retained_insufficient_source" if "pair_head" in model.meta
+                                else "skipped_insufficient_source")
     started = time.monotonic()
     records = []
     for _ in range(count):
@@ -135,7 +150,10 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                       "sampling": model.meta.get("sampling", "uniform"),
                       "input_noise": model.meta.get("input_noise", 0.0),
                       "pair_head": {"enabled": "pair_head" in model.meta,
-                                    "regularization": model.meta.get("pair_head", {}).get("regularization")}},
+                                    "regularization": model.meta.get("pair_head", {}).get("regularization"),
+                                    "requested": bool(pair_head), "action": pair_head_action,
+                                    "source_counts": pair_head_counts,
+                                    "minimum_per_class": PAIR_HEAD_MIN_TRAIN_PER_CLASS if config["profile"] == "A" else None}},
                   "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py", "pair_head.py")},
                   "label_provenance": provenance, "created_at": datetime.now(timezone.utc).isoformat()}
         (staging / "training.json").write_text(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2) + "\n")
