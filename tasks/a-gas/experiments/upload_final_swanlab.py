@@ -33,6 +33,13 @@ def main():
     if (FOLDER / "history.jsonl").read_text().strip():
         raise ValueError("head-only run must not invent epoch history")
     import swanlab
+    settings = swanlab.Settings(
+        terminal=swanlab.Settings.Terminal(proxy_type="none"),
+        probe=swanlab.Settings.Probe(
+            hardware=False, runtime=False, requirements=False, conda=False,
+            git=False, swanlab=False, monitor=False,
+        ),
+    )
     run = swanlab.init(workspace="crmd_bjut", project="industrial-self-evolution",
         name="20261117_member2_A_ethylene-conservative-head_s42_r01",
         description="Backfilled same-parent public validation of a head-only A candidate; SDK integration pending",
@@ -46,7 +53,8 @@ def main():
                 "cpu_threads": report["cpu_threads_requested"], "training_seconds": report["training_seconds"],
                 "public_validation_selection_bias": "at least five local candidate paths assessed",
                 "decision": "same-parent local metric gate passed; SDK integration pending"},
-        logdir=str(TASK / "runs/swanlab"), mode="online", on_online_error="raise", public=True)
+        logdir=str(TASK / "runs/swanlab"), mode="online", on_online_error="raise", public=True,
+        settings=settings)
     candidate = analysis["results"]["candidate"]
     values = {"final/macro_f1": candidate["macro_f1"], "final/accuracy": candidate["accuracy"],
               "final/ethylene_to_ethanol_rate": candidate["ethylene_to_ethanol_rate"],
