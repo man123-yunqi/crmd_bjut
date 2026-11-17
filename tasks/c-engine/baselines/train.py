@@ -76,7 +76,7 @@ def metrics(model, data):
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
               target_transform="none", target_calibration="none", condition_normalize="none",
-              parent_blend_alpha=None):
+              condition_clusters=6, parent_blend_alpha=None):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -131,11 +131,13 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         raise ValueError("unsupported target calibration")
     if condition_normalize not in ("none", "kmeans6"):
         raise ValueError("unsupported condition normalization")
+    if isinstance(condition_clusters, bool) or not isinstance(condition_clusters, int) or not 2 <= condition_clusters <= 32:
+        raise ValueError("condition clusters must be an integer in [2, 32]")
     condition_switched = False
     if condition_normalize == "kmeans6":
         if model.meta["task"] != "regression" or len(model.meta["paths"]) != 24:
             raise ValueError("condition normalization requires the 24-feature regression schema")
-        centers, sensor_mean, sensor_std = _fit_condition_normalization(train["x"])
+        centers, sensor_mean, sensor_std = _fit_condition_normalization(train["x"], clusters=condition_clusters)
         condition_switched = model.meta.get("condition_normalization") is None
         model.set_condition_normalization(centers, sensor_mean, sensor_std, len(train["ids"]))
     blend_switched = False
@@ -229,7 +231,8 @@ def main():
     parser.add_argument("--label-provenance", help="Required for B: JSON with status and method; declared approval is not verified here")
     parser.add_argument("--target-transform", choices=("none", "sqrt", "log1p"), default="none", help="Optional regression target transform; default off")
     parser.add_argument("--target-calibration", choices=("none", "linear_holdout"), default="none", help="Optional post-hoc linear calibration fitted on held-out training engines; default off")
-    parser.add_argument("--condition-normalize", choices=("none", "kmeans6"), default="none", help="Optional operating-condition sensor normalization (6 k-means clusters on settings, statistics from train only); default off")
+    parser.add_argument("--condition-normalize", choices=("none", "kmeans6"), default="none", help="Optional operating-condition sensor normalization (k-means clusters on the first 3 feature columns, statistics from train only); default off")
+    parser.add_argument("--condition-clusters", type=int, default=6, help="Number of k-means clusters for --condition-normalize (2..32, default 6)")
     parser.add_argument("--parent-blend-alpha", type=float, default=None, help="Optional conservative anchor to the parent network; alpha in (0, 1] is the weight on the new model; default off")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
@@ -240,6 +243,7 @@ def main():
         epochs=args.epochs, learning_rate=args.learning_rate, batch_size=args.batch_size, seed=args.seed,
         stage_id=args.stage_id, label_provenance=args.label_provenance, target_transform=args.target_transform, target_calibration=args.target_calibration,
         condition_normalize=args.condition_normalize,
+        condition_clusters=args.condition_clusters,
         parent_blend_alpha=args.parent_blend_alpha)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
