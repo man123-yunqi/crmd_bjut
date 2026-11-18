@@ -8,7 +8,12 @@
     "train": "../../竞赛训练包/cpu-c-guide-20261110-v1/public/train.jsonl",
     "validation": "../../竞赛训练包/cpu-c-guide-20261110-v1/public/validation.jsonl"
   },
-  "extra_train_args": [],
+  "extra_train_args": [
+    "--condition-normalize",
+    "kmeans6",
+    "--condition-columns",
+    "settings"
+  ],
   "drift": {
     "psi_threshold": 0.2,
     "ks_threshold": 0.2,
@@ -24,8 +29,9 @@
     "max_train_seconds": 900
   },
   "actions": {
-    "retrain_epochs": 100,
-    "more_epochs": 100,
+    "retrain_epochs": 150,
+    "more_epochs": 150,
+    "learning_rate": 0.001,
     "lower_lr_factor": 0.5,
     "allow_rollback": true
   },

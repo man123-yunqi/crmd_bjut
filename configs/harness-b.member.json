@@ -9,7 +9,13 @@
     "validation": "../../竞赛训练包/cpu-b-rul-20261110-v1/public/validation.jsonl"
   },
   "label_provenance": "configs/labels-provenance.b.json",
-  "extra_train_args": ["--hidden", "96", "--log1p", "--weight-decay", "0.001"],
+  "extra_train_args": [
+    "--hidden",
+    "96",
+    "--log1p",
+    "--weight-decay",
+    "0.001"
+  ],
   "drift": {
     "psi_threshold": 0.2,
     "ks_threshold": 0.2,
@@ -25,8 +31,8 @@
     "max_train_seconds": 900
   },
   "actions": {
-    "retrain_epochs": 120,
-    "more_epochs": 120,
+    "retrain_epochs": 5,
+    "more_epochs": 5,
     "learning_rate": 0.001,
     "lower_lr_factor": 0.5,
     "allow_rollback": true

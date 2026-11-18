@@ -1,0 +1,96 @@
+{
+  "report": "docs/AI-HANDOFF-20261118.md",
+  "repo": "man123-yunqi/crmd_bjut",
+  "deadline": "2026-11-18T17:00:00+08:00",
+  "state": {
+    "main": "9aae227f7c8b",
+    "feat/a-gas": "ffbaf8495331",
+    "feat/b-bearing": "a428e68a2602",
+    "feat/c-engine": "022f9cca1d04"
+  },
+  "steps": [
+    {
+      "id": "merge",
+      "cmd": [
+        "git fetch origin",
+        "git checkout main",
+        "git pull --ff-only origin main",
+        "git merge --no-ff origin/feat/a-gas",
+        "git merge --no-ff origin/feat/b-bearing",
+        "git merge --no-ff origin/feat/c-engine",
+        "git push origin main"
+      ],
+      "rule": "conflicts: take feature-branch version for tasks/<task>/; take this PR version for configs/harness-*.member.json"
+    },
+    {
+      "id": "configs",
+      "files": {
+        "configs/harness-a.member.json": {
+          "extra_train_args": [
+            "--ethylene-head",
+            "--head-only"
+          ],
+          "retrain_epochs": 0
+        },
+        "configs/harness-b.member.json": {
+          "retrain_epochs": 5
+        },
+        "configs/harness-c.member.json": {
+          "extra_train_args": [
+            "--condition-normalize",
+            "kmeans6",
+            "--condition-columns",
+            "settings"
+          ],
+          "retrain_epochs": 150,
+          "learning_rate": 0.001
+        }
+      }
+    },
+    {
+      "id": "verify",
+      "cmd": [
+        "export BASELINE_CPU_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1",
+        "python -m harness.cli init --config configs/harness-c.member.json",
+        "python -m harness.cli run --config configs/harness-c.member.json --force-action retrain"
+      ],
+      "pass": "workdir/c-member/decisions.jsonl last line decision == accept"
+    },
+    {
+      "id": "image",
+      "cmd": [
+        "bash scripts/build_image.sh"
+      ],
+      "artifact": "dist/harness.tar",
+      "max_size_gb": 2
+    },
+    {
+      "id": "submit",
+      "rule": "upload tar to rsi-index.115.zone, run trial once, confirm accept rounds, then formal evaluation (2 attempts max)"
+    }
+  ],
+  "acceptance": {
+    "grep": [
+      "--condition-normalize in tasks/c-engine/baselines/train.py",
+      "--ethylene-head in tasks/a-gas/baselines/train.py",
+      "--hidden in tasks/b-bearing/baselines/train.py"
+    ],
+    "expected_public": {
+      "A_macro_f1": 0.9297,
+      "B_rmse": 599.53,
+      "C_rmse": 46.5584
+    },
+    "expected_hidden_estimate": {
+      "A_macro_f1": 0.53,
+      "B_rmse": 633,
+      "C_rmse": 37.3
+    }
+  },
+  "forbidden": [
+    "change gate thresholds",
+    "fit on public/validation",
+    "upload weights/data/keys",
+    "build image from a single feature branch",
+    "reset --hard on main"
+  ]
+}
