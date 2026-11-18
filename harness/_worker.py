@@ -38,6 +38,10 @@ def _classification_groups(model: Model, data: dict) -> dict[str, dict]:
             "support": support,
             "macro_f1": float(f1),
             "recall": float(recall),
+            "confusion": {
+                label: int(np.sum(mask & (predicted == column)))
+                for column, label in enumerate(model.meta["classes"])
+            },
         }
     return groups
 
@@ -86,6 +90,17 @@ def main() -> int:
             else _regression_groups(model, data)
         ),
     }
+    if task == "regression":
+        error = model.predict(data["x"]) - data["y"]
+        result["metrics"].update(
+            mean_signed_error=float(np.mean(error)),
+            overestimate_fraction=float(np.mean(error > 0)),
+            positive_error_p99=float(np.quantile(np.maximum(error, 0), 0.99)),
+            max_overestimate=float(np.maximum(error, 0).max()),
+        )
+        if profile == "C":
+            penalties = np.expm1(-error[error < 0] / 13).sum() + np.expm1(error[error >= 0] / 10).sum()
+            result["metrics"]["nasa_score"] = float(penalties)
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
     return 0
 

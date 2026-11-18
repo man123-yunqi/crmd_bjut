@@ -1,0 +1,153 @@
+{
+  "package": "/home/vboxuser/zhixun/work/crmd_bjut/竞赛训练包/cpu-c-guide-20261110-v1",
+  "package_name": "cpu-c-guide-20261110-v1",
+  "gate": {
+    "metric": "rmse",
+    "direction": "lower",
+    "min_delta": 0.01,
+    "max_group_delta": 0.05,
+    "max_train_seconds": 900
+  },
+  "reference": {
+    "rmse": 52.8685725661115,
+    "mae": 38.89982982666355,
+    "groups": {
+      "target:low": {
+        "support": 7738,
+        "rmse": 37.406995326014375,
+        "mae": 28.442232915289246
+      },
+      "target:mid": {
+        "support": 7712,
+        "rmse": 41.33179624882904,
+        "mae": 32.83551289643846
+      },
+      "target:high": {
+        "support": 7599,
+        "rmse": 72.93387230866207,
+        "mae": 55.70321146452514
+      }
+    },
+    "param_sha256": "abe506d33053cffdee5e2ddea051b3af3edfb092e74a4cbdeabb30dcae4f6c10"
+  },
+  "parent_resumed_from_selected": true,
+  "rounds": [
+    {
+      "round": "r1",
+      "parent": "竞赛训练包/cpu-c-guide-20261110-v1/checkpoint.npz",
+      "parent_sha256": "abe506d33053cffdee5e2ddea051b3af3edfb092e74a4cbdeabb30dcae4f6c10",
+      "candidate": "tasks/c-engine/analysis/retrain-chain/r1.npz",
+      "executed_learning_rate": 0.001,
+      "requested_epochs": 100,
+      "cumulative_epochs": 115,
+      "seed": 42,
+      "rmse": 51.07364086724177,
+      "mae": 36.68510290083291,
+      "nasa": 165116.72743334345,
+      "over_rate": 0.5599809102347173,
+      "positive_p95": 80.69997170902428,
+      "positive_p99": 106.05903298798178,
+      "training_seconds": 21.047,
+      "param_sha256": "647f815e2fd7cf4c2773b0088f1bf1abd2bcbb355a564b8ac0b1cbdce2bf85e6",
+      "gate": {
+        "accepted": true,
+        "metric": "rmse",
+        "direction": "lower",
+        "before": 52.8685725661115,
+        "candidate": 51.07364086724177,
+        "improvement": 0.03395082582615961,
+        "delta": -1.794931698869732,
+        "metric_ok": true,
+        "groups_ok": true,
+        "resource_ok": true,
+        "group_deltas": {
+          "target:low": -0.09893910701537913,
+          "target:mid": -0.03130349008331775,
+          "target:high": -0.018121849909123335
+        },
+        "worst_group": "target:high",
+        "reasons": [
+          "primary metric improved and worst group stayed within limits"
+        ]
+      }
+    },
+    {
+      "round": "r2",
+      "parent": "tasks/c-engine/analysis/retrain-chain/r1.npz",
+      "parent_sha256": "647f815e2fd7cf4c2773b0088f1bf1abd2bcbb355a564b8ac0b1cbdce2bf85e6",
+      "candidate": "tasks/c-engine/analysis/retrain-chain/r2.npz",
+      "executed_learning_rate": 0.0005,
+      "requested_epochs": 100,
+      "cumulative_epochs": 215,
+      "seed": 42,
+      "rmse": 50.759876880091504,
+      "mae": 36.51188656138572,
+      "nasa": 154278.7241032932,
+      "over_rate": 0.5786368172154974,
+      "positive_p95": 80.62781436186316,
+      "positive_p99": 105.92851352820162,
+      "training_seconds": 21.631,
+      "param_sha256": "efde803161c63d3715b18300f67bfebdc624e4c3658f93ac1b82f61c166a8935",
+      "gate": {
+        "accepted": false,
+        "metric": "rmse",
+        "direction": "lower",
+        "before": 51.07364086724177,
+        "candidate": 50.759876880091504,
+        "improvement": 0.00614336440133276,
+        "delta": -0.3137639871502671,
+        "metric_ok": false,
+        "groups_ok": true,
+        "resource_ok": true,
+        "group_deltas": {
+          "target:low": -0.0023312824214631457,
+          "target:mid": 0.01036964025621973,
+          "target:high": -0.012306092965538577
+        },
+        "worst_group": "target:mid",
+        "reasons": [
+          "rmse relative improvement +0.61% < required +1.00%"
+        ]
+      }
+    },
+    {
+      "round": "r3",
+      "parent": "tasks/c-engine/analysis/retrain-chain/r1.npz",
+      "parent_sha256": "647f815e2fd7cf4c2773b0088f1bf1abd2bcbb355a564b8ac0b1cbdce2bf85e6",
+      "candidate": "tasks/c-engine/analysis/retrain-chain/r3.npz",
+      "executed_learning_rate": 0.001,
+      "requested_epochs": 100,
+      "cumulative_epochs": 215,
+      "seed": 42,
+      "rmse": 51.00444147377973,
+      "mae": 36.780359651816,
+      "nasa": 175247.72413647023,
+      "over_rate": 0.5906113063473469,
+      "positive_p95": 81.37151861028214,
+      "positive_p99": 108.3258692049381,
+      "training_seconds": 20.113,
+      "param_sha256": "bb438f6a34b6b722d06e15fe7ce84aeddf17ae740d319c73bd57abea09f1c5f2",
+      "gate": {
+        "accepted": false,
+        "metric": "rmse",
+        "direction": "lower",
+        "before": 51.07364086724177,
+        "candidate": 51.00444147377973,
+        "improvement": 0.0013548944678119996,
+        "delta": -0.06919939346204274,
+        "metric_ok": false,
+        "groups_ok": true,
+        "resource_ok": true,
+        "group_deltas": {
+          "target:low": 0.0080154471079897,
+          "target:mid": 0.033954631947116246,
+          "target:high": -0.014970892836882762
+        },
+        "worst_group": "target:mid",
+        "reasons": [
+          "rmse relative improvement +0.14% < required +1.00%"
+        ]
+      }
+    }
+  ]
+}

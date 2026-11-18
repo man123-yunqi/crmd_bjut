@@ -2,12 +2,16 @@
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
+import tempfile
 
 import numpy as np
 
 MAX_BYTES = 128 * 1024 * 1024
+CACHE_VERSION = 1
+CACHE_ENV = "CONTEST_DATASET_CACHE"
 FORBIDDEN_INPUTS = {"truerul", "normalizedrul", "remainingusefullife", "rul", "totalsnapshots"}
 
 
@@ -54,11 +58,84 @@ def flatten(inputs):
     return paths, values
 
 
+def _cache_key(raw, task, classes_key):
+    prefix = f"{CACHE_VERSION}|{task}|{classes_key}|".encode("utf-8")
+    return hashlib.sha256(prefix + raw).hexdigest()
+
+
+def _cache_dirs(path):
+    override = os.environ.get(CACHE_ENV)
+    if override:
+        return [Path(override)]
+    candidates = [Path(tempfile.gettempdir()) / "aiplus-dataset-cache"]
+    if os.access(str(path.parent), os.W_OK):
+        candidates.append(path.parent / ".cache")
+    return candidates
+
+
+def _load_cache(path, raw, task, classes_key, expected_paths):
+    key = _cache_key(raw, task, classes_key)
+    for directory in _cache_dirs(path):
+        cache = directory / (key + ".npz")
+        try:
+            if not cache.is_file():
+                continue
+            with np.load(cache, allow_pickle=False) as data:
+                if int(data["version"]) != CACHE_VERSION or str(data["task"]) != task:
+                    continue
+                if str(data["classes"]) != classes_key:
+                    continue
+                paths = json.loads(str(data["paths"]))
+                if expected_paths is not None and paths != expected_paths:
+                    continue
+                ids = json.loads(str(data["ids"]))
+                x = np.array(data["x"], dtype=np.float64)
+                y = np.array(data["y"])
+            if not ids or x.shape[0] != len(ids) or y.shape[0] != len(ids):
+                continue
+            return {"ids": ids, "x": x, "y": y, "paths": paths, "sha256": sha256(raw)}
+        except (OSError, ValueError, KeyError, json.JSONDecodeError):
+            continue
+    return None
+
+
+def _save_cache(path, raw, task, classes_key, result):
+    key = _cache_key(raw, task, classes_key)
+    for directory in _cache_dirs(path):
+        tmp = None
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            tmp = directory / (key + ".tmp.npz")
+            np.savez_compressed(
+                tmp,
+                version=np.array(CACHE_VERSION),
+                task=np.array(task),
+                classes=np.array(classes_key),
+                ids=np.array(json.dumps(result["ids"], ensure_ascii=False)),
+                paths=np.array(json.dumps(result["paths"], ensure_ascii=False)),
+                x=result["x"],
+                y=result["y"],
+            )
+            os.replace(tmp, directory / (key + ".npz"))
+            return
+        except OSError:
+            if tmp is not None:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    pass
+            continue
+
+
 def read_dataset(path, task, classes=None, expected_paths=None):
     path = Path(path)
     if not path.is_file() or path.is_symlink() or path.stat().st_size > MAX_BYTES:
         raise ValueError("dataset must be a regular JSONL file no larger than 128 MiB")
     raw = path.read_bytes()
+    classes_key = "" if not classes else "|".join(classes)
+    cached = _load_cache(path, raw, task, classes_key, expected_paths)
+    if cached is not None:
+        return cached
     ids, features, targets = [], [], []
     seen = set()
     paths = expected_paths
@@ -90,6 +167,8 @@ def read_dataset(path, task, classes=None, expected_paths=None):
         ids.append(identity); seen.add(identity); features.append(values); targets.append(target)
     if not ids:
         raise ValueError("dataset is empty")
-    return {"ids": ids, "x": np.asarray(features, dtype=np.float64),
-            "y": np.asarray(targets, dtype=np.int64 if task == "classification" else np.float64),
-            "paths": paths, "sha256": sha256(raw)}
+    result = {"ids": ids, "x": np.asarray(features, dtype=np.float64),
+              "y": np.asarray(targets, dtype=np.int64 if task == "classification" else np.float64),
+              "paths": paths, "sha256": sha256(raw)}
+    _save_cache(path, raw, task, classes_key, result)
+    return result

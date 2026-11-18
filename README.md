@@ -3,6 +3,11 @@
 智训引擎赛道团队仓库：WSL2 开发环境、自进化 Harness、A/B/C 三个任务的代码、
 SwanLab 实验记录与校赛提交材料。
 
+> **2026-11-17 SDK 适配**：正式入口已切换到官方 `contest_harness` 1.0.2 / `contest.harness.workspace.v2`。
+> 当前接入说明见 [`docs/sdk-integration.md`](docs/sdk-integration.md)，验收证据见
+> [`docs/sdk-validation.md`](docs/sdk-validation.md)。旧的目录探测与 CLI 仅作本地兼容，不代表平台协议。
+> 本地离线验证不等于真实平台试运行通过。
+
 - 校赛时间与材料：[`docs/school-round-plan.md`](docs/school-round-plan.md)、
   [`docs/submission-checklist.md`](docs/submission-checklist.md)
 - 校赛提交状态：[`docs/school-submission-status.md`](docs/school-submission-status.md)
@@ -118,15 +123,15 @@ python -m harness.cli status --config configs/harness-a.example.json
 成员代码合并后，自动完成检查、证据导出和提交包生成：
 
 ```bash
-python scripts/integrate.py all --team 从容面队 --captain yunqi
+python scripts/integrate.py all --output-dir dist/sdk-v2-20261117
 ```
 
 产物：
 
 - `evidence/`：每个任务的验证 JSON、决策记录、证据摘要
-- `dist/智训引擎—队伍名称—队长姓名/`：方法说明、验证 JSON、运行说明、
+- `dist/sdk-v2-20261117/智训引擎—从容面队—王福明/`：方法说明、验证 JSON、运行说明、
   源代码、附件
-- `dist/智训引擎—队伍名称—队长姓名.zip`：可直接邮件发送
+- `dist/sdk-v2-20261117/智训引擎—从容面队—王福明.zip`：审阅后用于校赛邮件提交
 
 分步执行：`check` / `evidence` / `package`。完整说明见
 [`docs/integration-guide.md`](docs/integration-guide.md)。
@@ -134,12 +139,12 @@ python scripts/integrate.py all --team 从容面队 --captain yunqi
 ## 提交镜像
 
 ```bash
-bash scripts/build_image.sh
+bash scripts/build_image.sh  # 新 SDK 镜像默认导出 dist/harness-sdk-v2.tar
 ```
 
-生成 `dist/harness.tar`（linux/amd64，约 62 MiB）。平台只接受
-`docker save` 归档；镜像不含数据、权重和 API Key。平台接口与运行约定见
-[`docs/platform-interface.md`](docs/platform-interface.md)。
+生成 `dist/harness-sdk-v2.tar`（linux/amd64，体积以本次构建记录为准）。平台只接受
+`docker save` 归档；镜像不含数据、权重和 API Key。正式运行约定见
+[`docs/sdk-integration.md`](docs/sdk-integration.md)，旧 `dist/harness.tar` 保留不覆盖。
 
 ## 重建 Python 环境（Windows 原生，备用）
 

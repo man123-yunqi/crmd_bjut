@@ -86,19 +86,52 @@ RUL 目标遵循官方训练包公开的 XJTU-SY 定义：对一根含 N 个连�
 2. 本任务的 RMSE 天花板接近"预测均值"水平（验证集标准差 465.5），因为单快照特征无法确定绝对剩余寿命；进一步压 RMSE 的边际收益有限。
 3. 若团队更看重**安全**（减少高估），可在 log1p 之上叠加非对称损失（asym=2），高估占比再降到 16.1%，代价 RMSE +2.3%。
 
-## 复现命令
+## 复现命令（标准入口，已集成进 baselines.train）
+
+改进已集成进 `baselines/train.py`（参数 `--hidden` / `--log1p` / `--asym` / `--weight-decay`），
+Harness 通过 `adapter.py` 直接调用。**从仓库根目录执行**，用 `PYTHONPATH` 指向本任务目录；
+训练数据包是外部依赖（不提交），路径按实际位置替换：
 
 ```bash
-# 环境
+cd crmd_bjut   # 仓库根目录
 python -m pip install numpy==1.26.4
 
-# 加宽 + 权重迁移（24 -> 96）
-python experiments/migrate_widen.py --source checkpoint.npz \
-  --train public/train.jsonl --hidden 96 --output round-widen/checkpoint.npz
+# 对称 log1p（asym 默认 1 即对称；省略 --learning-rate 时沿用 B.json 的 0.003）
+PYTHONPATH=tasks/b-bearing python -m baselines.train --profile B \
+  --resume 竞赛训练包/cpu-b-rul-20261110-v1/checkpoint.npz \
+  --train 竞赛训练包/cpu-b-rul-20261110-v1/public/train.jsonl \
+  --validation 竞赛训练包/cpu-b-rul-20261110-v1/public/validation.jsonl \
+  --hidden 96 --log1p --weight-decay 1e-3 \
+  --epochs 120 --output tasks/b-bearing/runs/check-sym
 
-# log1p + 非对称损失训练（每 epoch 保存验证最优）
-python experiments/train_log_asym.py --source round-widen/checkpoint.npz \
-  --train public/train.jsonl --validation public/validation.jsonl \
-  --epochs 120 --learning-rate 0.001 --weight-decay 1e-3 --asym 2.0 \
-  --output round-final --stage-id log-asym
+# 叠加非对称损失（压低高估，RMSE 略升）
+PYTHONPATH=tasks/b-bearing python -m baselines.train --profile B \
+  --resume 竞赛训练包/cpu-b-rul-20261110-v1/checkpoint.npz \
+  --train 竞赛训练包/cpu-b-rul-20261110-v1/public/train.jsonl \
+  --validation 竞赛训练包/cpu-b-rul-20261110-v1/public/validation.jsonl \
+  --hidden 96 --log1p --asym 2.0 --weight-decay 1e-3 \
+  --epochs 120 --output tasks/b-bearing/runs/check-best
 ```
+
+> **重要**：标准入口保存的是**最后一个 epoch 的 checkpoint**；下方「历史最低 RMSE」只是训练历史中的最低公开验证值，**不对应最终保存的模型文件**（585.60 / 603.32 都是历史最低，不是当前保存的模型）。
+
+### 学习率与成绩对照（勿混用）
+
+| 来源 | 学习率 | 最终 RMSE | 最终 MAE | 历史最低 RMSE |
+| --- | ---: | ---: | ---: | ---: |
+| 旧实验（experiments 独立脚本） | 0.001 | — | — | 620.8 |
+| 标准入口 对称 log1p（asym=1） | 0.003（B.json 默认） | 611.83 | 481.10 | 585.60 |
+| 标准入口 非对称 log1p（asym=2） | 0.003（B.json 默认） | 641.66 | 506.62 | 603.32 |
+| 队长 SDK 主配置（两轮真实训练） | 0.001 | 608.66 | — | — |
+
+> 学习率 0.003 是 B.json 默认值（省略 `--learning-rate` 时生效）；队长 SDK 主配置用的是 0.001，两组成绩不能混用。
+
+> 不传任何新参数时，行为与官方一致（基线 RMSE 681.16 / MAE 563.11）。
+
+## 给队长的参数说明（11/16 集成）
+
+验收命令里 `--asym 2.0` 与「RMSE ≤ 620.8」存在冲突，需二选一：
+
+- **`620.8` 是对称 log1p（asym=1.0）的结果**；`--asym 2.0` 为了压低高估会牺牲 RMSE（final ~641 / best ~603）。
+- 若严格卡 620.8 → 用 `--asym 1.0`（或去掉 `--asym`），实测 final **611.83** / MAE 481.10，达标且有余量。
+- 若保留 `--asym 2.0` 的安全收益 → 需接受 RMSE ~640（高估占比更低，从 17.3% 降到 16.1%）。

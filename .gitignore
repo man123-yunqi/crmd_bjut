@@ -6,6 +6,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .ruff_cache/
+*.egg-info/
+vendor/**/build/
 .tmp-tests/
 .browser-profile/
 workdir/

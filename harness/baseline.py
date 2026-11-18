@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -49,8 +50,19 @@ def _parse_json_stdout(stdout: str) -> dict[str, Any]:
     raise BaselineError(f"no JSON object on stdout; first 400 chars: {stdout[:400]!r}")
 
 
+def _timeout(config: dict[str, Any], requested: float) -> float:
+    """SDK 模式下所有子进程共享本轮剩余时间，给状态保存和协议收尾留余量。"""
+    deadline = config.get("_deadline_monotonic")
+    if deadline is not None:
+        remaining = float(deadline) - time.monotonic()
+        if remaining <= 0:
+            raise BaselineError("本轮本地计算预算已用尽")
+        return min(requested, remaining)
+    return requested
+
+
 def evaluate(config: dict[str, Any], checkpoint: str, validation: str) -> dict[str, Any]:
-    timeout = float(config["gates"].get("max_train_seconds", 900)) * 2
+    timeout = _timeout(config, float(config["gates"].get("max_train_seconds", 900)) * 2)
     cmd = [
         config["python"],
         str(WORKER),
@@ -78,6 +90,7 @@ def train(
     epochs: int,
     learning_rate: float | None,
     stage_id: str,
+    batch_size: int | None = None,
 ) -> dict[str, Any]:
     output = Path(output_dir)
     if output.exists():
@@ -105,13 +118,15 @@ def train(
     ]
     if learning_rate is not None:
         cmd += ["--learning-rate", repr(float(learning_rate))]
+    if batch_size is not None:
+        cmd += ["--batch-size", str(int(batch_size))]
     provenance = config.get("label_provenance")
     if provenance:
         cmd += ["--label-provenance", str(provenance)]
     extra = config.get("extra_train_args") or []
     cmd += [str(item) for item in extra]
 
-    timeout = float(config["gates"].get("max_train_seconds", 900)) * 4
+    timeout = _timeout(config, float(config["gates"].get("max_train_seconds", 900)) * 4)
     proc = _run(cmd, config["package_root"], timeout)
     if proc.returncode != 0:
         raise BaselineError(

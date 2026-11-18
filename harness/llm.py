@@ -1,32 +1,33 @@
-"""PyTRiO (OpenAI-compatible) diagnosis client with a rule-based fallback.
+"""共享诊断提示、校验和规则兜底。
 
-Only the platform-approved endpoint may be used.  `enable_thinking` is passed
-as a top-level field; it is supported by PyTRiO and cuts token usage sharply.
+正式容器由 sdk_runner 调用宿主；本地 CLI 的 HTTP 客户端延迟导入且不进入镜像。
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
-import time
-import urllib.error
-import urllib.request
 from typing import Any
 
 from .actions import ACTIONS, canonical
 
-SYSTEM_PROMPT = (
-    "You are the diagnosis module of an industrial model training harness. "
-    "You receive distribution-drift evidence and validation metrics. "
-    "Reply with one compact JSON object and nothing else. "
-    'Schema: {"drift_detected": bool, "severity": "low|medium|high", '
-    '"cause": "short string", "recommended_action": one of '
-    + json.dumps(list(ACTIONS))
-    + ', "rationale": "short string"}. '
-    "Never invent actions outside the list. Prefer keep when there is no "
-    "evidence of degradation."
-)
+def diagnosis_prompt(allowed_actions=ACTIONS):
+    return (
+        "你是工业模型训练 Harness 的诊断模块，接收漂移证据、验证指标与真实历史。"
+        "仅回复一个紧凑 JSON 对象，格式："
+        '{"drift_detected": bool, "severity": "low|medium|high", '
+        '"cause": "简短原因", "recommended_action": '
+        + json.dumps(list(allowed_actions))
+        + ' 中的一项, "rationale": "基于真实证据的理由"}。'
+        "不得发明允许列表以外的动作。无漂移不等于没有改进空间；"
+        "若给定有具体机制、且同父同数据尚未失败的有限实验，可以建议实验，不能编造退化。"
+        "既无退化证据也无合理未试实验时优先 keep。实验不等于采用，仍须通过本地与宿主门禁。"
+        "回归任务须比较已提供的 NASA 与高估尾部；不能把 low 组恶化说成所有组改善。"
+        "只引用给定数字，不用理由覆盖测量，不将公开验证选择结果说成独立泛化证明。"
+    )
+
+
+SYSTEM_PROMPT = diagnosis_prompt()
 
 
 class LLMResult(dict):
@@ -47,8 +48,8 @@ def _extract_json(text: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def _validate(payload: dict[str, Any]) -> dict[str, Any] | None:
-    action = canonical(payload.get("recommended_action"))
+def _validate(payload: dict[str, Any], allowed_actions=ACTIONS) -> dict[str, Any] | None:
+    action = canonical(payload.get("recommended_action"), allowed_actions)
     if action is None:
         return None
     severity = str(payload.get("severity", "medium")).lower()
@@ -64,73 +65,14 @@ def _validate(payload: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def call(config: dict[str, Any], evidence: dict[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
-    """Return (diagnosis, error).  Never raises; the loop must keep running."""
-    settings = config.get("llm") or {}
-    if not settings.get("enabled"):
+    """开发机调用入口；正式 SDK 模式直接通过 rnd.model() 取得宿主回执。"""
+    if not (config.get("llm") or {}).get("enabled"):
         return None, "disabled"
-    key = os.environ.get(settings.get("api_key_env", "PYTRIO_API_KEY"), "").strip()
-    if not key:
-        return None, "missing API key"
-    if key.startswith("trio_1b") and "***" in key:
-        return None, "masked API key"
-
-    body = {
-        "model": settings.get("model", "Qwen/Qwen3.5-4B"),
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": json.dumps(evidence, ensure_ascii=False)},
-        ],
-        "max_tokens": int(settings.get("max_tokens", 512)),
-        "temperature": 0,
-        "enable_thinking": bool(settings.get("enable_thinking", False)),
-    }
-    request = urllib.request.Request(
-        settings.get("base_url", "https://pytrio.com/api/openai/v1").rstrip("/")
-        + "/chat/completions",
-        data=json.dumps(body).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {key}",
-        },
-        method="POST",
-    )
-    timeout = float(settings.get("timeout", 90))
-    attempts = int(settings.get("retries", 2))
-    started = time.monotonic()
-    data = None
-    last_error = None
-    for attempt in range(max(1, attempts)):
-        try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
-                data = json.loads(response.read().decode("utf-8"))
-            break
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:300]
-            return None, f"HTTP {exc.code}: {detail}"
-        except Exception as exc:  # noqa: BLE001 - network failures must not stop the loop
-            last_error = f"{type(exc).__name__}: {exc}"
-            if attempt + 1 < max(1, attempts):
-                continue
-            return None, last_error
-    if data is None:
-        return None, last_error or "no response"
-
-    choices = data.get("choices") or []
-    if not choices:
-        return None, "no choices in response"
-    message = choices[0].get("message") or {}
-    content = message.get("content") or ""
-    parsed = _extract_json(content)
-    if parsed is None:
-        return None, "response content was not valid JSON"
-    validated = _validate(parsed)
-    if validated is None:
-        return None, "recommended_action outside whitelist"
-    validated["source"] = "llm"
-    validated["model"] = body["model"]
-    validated["usage"] = data.get("usage") or {}
-    validated["elapsed_seconds"] = round(time.monotonic() - started, 3)
-    return validated, None
+    try:
+        from .local_llm import call as local_call
+    except ModuleNotFoundError:
+        return None, "提交镜像不包含外部客户端；请使用官方 SDK 入口"
+    return local_call(config, evidence)
 
 
 def rule_diagnosis(

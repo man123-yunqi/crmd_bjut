@@ -26,6 +26,7 @@
   "actions": {
     "retrain_epochs": 100,
     "more_epochs": 100,
+    "learning_rate": 0.001,
     "lower_lr_factor": 0.5,
     "allow_rollback": true
   },

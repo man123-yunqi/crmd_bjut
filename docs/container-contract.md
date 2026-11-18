@@ -1,121 +1,38 @@
-# Harness 容器标准约定
+# SDK 版容器合同
 
-镜像按最常见的评测平台约定实现。平台只需要挂载三个目录、设置一个环境变量，
-就可以运行完整闭环或独立预测。
+当前平台协议为 `contest.harness.workspace.v2`，使用官方 `contest_harness==1.0.2`。
+完整说明与离线复现命令见 [`sdk-integration.md`](sdk-integration.md)。
 
-## 一、标准目录
+## 正式入口
 
-| 容器内路径 | 内容 | 权限 |
-| --- | --- | --- |
-| `/workspace/package` | 官方训练包：`baselines/`、`checkpoint.npz`、`public/` | 只读 |
-| `/workspace/batch` | 当前批次：`train.jsonl`、`validation.jsonl`（预测时为 `requests.jsonl`） | 只读 |
-| `/workspace/output` | 决策、验证 JSON、模型产物、预测结果 | 读写 |
-| `/workspace/state` | Harness 状态与历史，跨轮次保留 | 读写 |
-
-镜像内已经创建这四个目录，平台不挂载时也能运行，但输出会留在容器里、
-容器结束后丢失，所以输出目录必须挂载。
-
-## 二、运行完整闭环
-
-```bash
-docker run --rm \
-  --platform linux/amd64 \
-  --cpus=4 -m 8g --network none \
-  -v /path/to/package:/workspace/package:ro \
-  -v /path/to/batch:/workspace/batch:ro \
-  -v /path/to/output:/workspace/output \
-  -v /path/to/state:/workspace/state \
-  -e TASK=A \
-  -e PYTRIO_API_KEY=... \
-  aiplus-harness:dev run
+```text
+python3 /app/harness.py describe
+python3 /app/harness.py train
+python3 /app/harness.py predict
 ```
 
-也可以直接执行：
+镜像默认命令为 `train`。`describe` 输出一行声明 JSON；训练必须由平台发送 start 帧后进行双向 JSONL 通信，不能单独启动后等待扫描某个数据目录。
 
-```bash
-docker run ... aiplus-harness:dev
+- `/app`、`/data`、`/previous`、`/state`、`/model` 为只读；只在 `/workspace` 和 `/tmp` 写入。
+- 公开数据路径由任务合同给出，默认 `/data/train.jsonl` 与 `/data/validation.jsonl`。
+- 本轮必须使用平台声明并经 SDK 校验的父检查点。
+- API Key 仅保存在平台；镜像通过 SDK 宿主 RPC 调用指定模型，不直连外部服务。
+- 每轮必须引用至少一次实际模型调用回执；预算充足时本实现通常调用两次：诊断和测量后的选择。预算不足时可在已有真实回执的前提下保守保留父模型，不伪造第二次调用。
+- 本地评估/训练失败或候选上传预检超限时可保留父产物；可选状态上传超限或本地计算截止时跳过保存，并在 stderr 与 finish 配置中记录原因。宿主 RPC/回执错误仍明确失败，不能假装保存或提交成功。
+- 候选、状态、历史恢复、最终选择均通过 SDK，不能只写一个输出文件就退出。
+- 预测从 stdin 逐行读取 task/inputs，使用 `/model` 的选中产物，逐行输出并刷新。
+- 候选和状态各自最多 64 个普通文件、64 MiB，并遵守本轮更小的上传预算。
+
+## 本地兼容入口（不是平台合同）
+
+原本地演示仍可以使用 `/workspace/package`、`/workspace/batch`、`/workspace/output` 和可写的 `/workspace/state`：
+
+```text
+docker run ... aiplus-harness:sdk-v2 run
+docker run ... aiplus-harness:sdk-v2 local-predict
 ```
 
-默认命令就是 `run`。
+`run` 是旧本地闭环，`local-predict` 是旧文件式预测。**`predict` 已切换为正式 SDK 逐行预测，不能再用于旧请求文件模式。**
+旧 `scripts/test_container.sh` 仅测试兼容入口；平台适配验收必须使用 `scripts/sdk_smoke.py --image ...`。
 
-## 三、独立预测
-
-```bash
-docker run --rm \
-  --platform linux/amd64 --network none \
-  -v /path/to/package:/workspace/package:ro \
-  -v /path/to/batch:/workspace/batch:ro \
-  -v /path/to/output:/workspace/output \
-  -e TASK=A \
-  aiplus-harness:dev predict
-```
-
-输入：`/workspace/batch/requests.jsonl`，每行 `{"inputs": {...}}`
-（也兼容直接是 inputs 对象）。
-
-输出：`/workspace/output/predictions.jsonl`
-
-- 分类：`{"outputs": [{"label": str, "score": float}, ...]}`
-- 回归：`{"outputs": {"value": float}}`
-
-如果找不到 `requests.jsonl`，会自动使用 `validation.jsonl` 的 inputs。
-
-## 四、环境变量
-
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `TASK` | `A` | A / B / C |
-| `PYTRIO_API_KEY` | 空 | 设置后启用 LLM 诊断 |
-| `PYTRIO_BASE_URL` | `https://pytrio.com/api/openai/v1` | OpenAI 兼容地址 |
-| `PYTRIO_MODEL` | `Qwen/Qwen3.8-27B` | 模型 ID |
-| `PACKAGE_ROOT` | 自动识别 | 覆盖训练包路径 |
-| `BASELINE_CHECKPOINT` | 包内 `checkpoint.npz` | 父检查点 |
-| `BATCH_DIR` | 自动识别 | 批次目录 |
-| `WORKDIR` | `/workspace/state` | 状态目录 |
-| `OUTPUT_DIR` | `/workspace/output` | 输出目录 |
-| `FORCE_ACTION` | 空 | 人工指定白名单动作，仅试运行用 |
-
-所有路径也可以用命令行参数覆盖：
-`--task`、`--package-root`、`--checkpoint`、`--batch-dir`、
-`--workdir`、`--output-dir`、`--force-action`、`--llm/--no-llm`。
-
-## 五、输出文件
-
-`run` 结束后写入 `/workspace/output`：
-
-| 文件 | 内容 |
-| --- | --- |
-| `decision.json` | 本轮完整决策记录 |
-| `validation.json` | 平台验证 JSON（当前指标、候选指标、决策） |
-| `state.json` | Harness 状态快照 |
-| `decisions.jsonl` | 全部历史决策 |
-| `checkpoint.npz` | 当前工业模型产物 |
-| `artifact_manifest.json` | 产物清单与总大小 |
-
-产物总量必须 ≤ 64 MiB；超过时进程返回码 2。
-
-## 六、自动识别（兼容不同平台）
-
-如果平台不使用上面的标准路径，镜像会依次尝试：
-
-- 训练包：`/workspace/package`、`/data/package`、`/app/package`、`/package`
-- 批次：`/workspace/batch`、`/data/batch`、`/input`、`/workspace/input`
-- 输出：优先真实挂载的 `/workspace/output`、`/output`、`/data/output`
-- 状态：`/workspace/state`、`/state`
-- 检查点：包内、`/workspace/output/checkpoint.npz`、常见挂载位置
-
-如果仍然不匹配，只需要改 `harness/platform_runner.py` 顶部的候选列表，
-或通过环境变量/命令行参数显式指定，不需要改 Harness 核心。
-
-## 七、平台没有挂载训练包时
-
-如果镜像内已经包含成员代码（`tasks/<任务>/baselines`），运行器会回退到
-镜像内代码；但 `checkpoint.npz` 和批次数据仍然需要平台挂载或通过参数指定。
-
-## 八、自测
-
-```bash
-bash scripts/test_container.sh
-```
-
-会用标准目录布局构建并运行一次完整闭环和一次预测，检查输出文件是否齐全。
+Windows/WSL 上的完整受限环境验收、候选格式和异常处理详见仓库 `docs/sdk-integration.md`。

@@ -9,9 +9,14 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-IMAGE="${IMAGE:-aiplus-harness:dev}"
-OUT="${OUT:-dist/harness.tar}"
+IMAGE="${IMAGE:-aiplus-harness:sdk-v2}"
+OUT="${OUT:-dist/harness-sdk-v2.tar}"
 PLATFORM="${PLATFORM:-linux/amd64}"
+
+if [ -e "$OUT" ]; then
+  printf '[!] 已存在归档，不覆盖：%s；请指定新的 OUT\n' "$OUT" >&2
+  exit 1
+fi
 
 echo "[i] building $IMAGE for $PLATFORM"
 docker build --platform "$PLATFORM" -t "$IMAGE" .

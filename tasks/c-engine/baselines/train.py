@@ -1,4 +1,5 @@
 """Train or continue a CPU baseline from public train/validation JSONL only."""
+import re
 import argparse
 from datetime import datetime, timezone
 import json
@@ -9,14 +10,62 @@ import tempfile
 import time
 
 try:
-    from .model import Model, checkpoint_digest, _THREADS
+    from .model import Model, checkpoint_digest, _THREADS, _encode_target
     from .data import read_dataset, sha256
 except ImportError:
-    from model import Model, checkpoint_digest, _THREADS
+    from model import Model, checkpoint_digest, _THREADS, _encode_target
     from data import read_dataset, sha256
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
+
+
+def _fit_condition_normalization(x, seed=42, clusters=6, sample=20000, iterations=25, columns="settings"):
+    """Deterministic k-means over the operating-condition columns, then per-cluster sensor statistics."""
+    x = np.asarray(x, dtype=np.float64)
+    if columns == "settings":
+        raw = x[:, -3:]
+        settings_mean = raw.mean(axis=0)
+        settings_std = raw.std(axis=0)
+        settings_std = np.where(settings_std > 0, settings_std, 1.0)
+        settings = (raw - settings_mean) / settings_std
+    elif columns == "prefix3":
+        settings = x[:, :3]
+        settings_mean = None
+        settings_std = None
+    else:
+        raise ValueError("unsupported condition columns")
+    rng = np.random.default_rng(seed)
+    subset = settings if len(settings) <= sample else settings[rng.choice(len(settings), sample, replace=False)]
+    centers = [subset[rng.integers(len(subset))]]
+    while len(centers) < clusters:
+        distances = np.min(((subset[:, None, :] - np.asarray(centers)[None, :, :]) ** 2).sum(axis=2), axis=1)
+        if not np.isfinite(distances).all() or distances.sum() <= 0:
+            centers.append(subset[rng.integers(len(subset))])
+            continue
+        centers.append(subset[rng.choice(len(subset), p=distances / distances.sum())])
+    centers = np.asarray(centers, dtype=np.float64)
+    labels = None
+    for _ in range(iterations):
+        labels = ((settings[:, None, :] - centers[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
+        for index in range(clusters):
+            members = labels == index
+            if members.any():
+                centers[index] = settings[members].mean(axis=0)
+    labels = ((settings[:, None, :] - centers[None, :, :]) ** 2).sum(axis=2).argmin(axis=1)
+    sensor_mean = np.zeros((clusters, 21))
+    sensor_std = np.ones((clusters, 21))
+    sensor_block = x[:, :21] if columns == "settings" else x[:, 3:]
+    for index in range(clusters):
+        members = labels == index
+        if int(members.sum()) < 2:
+            raise ValueError("condition cluster has too few training rows")
+        block = sensor_block[members]
+        sensor_mean[index] = block.mean(axis=0)
+        std = block.std(axis=0)
+        std[std < 1e-12] = 1.0
+        sensor_std[index] = std
+    return centers, sensor_mean, sensor_std, settings_mean, settings_std
 
 
 def metrics(model, data):
@@ -38,7 +87,9 @@ def metrics(model, data):
 
 
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
-              learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None):
+              learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
+              target_transform="none", target_calibration="none", condition_normalize="none",
+              condition_clusters=6, condition_columns="settings", parent_blend_alpha=None):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -66,7 +117,8 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     parent = checkpoint_digest(resume) if resume else None
     model = Model.load(resume) if resume else Model(config["task"], train["paths"], classes,
         train["x"], train["y"], hidden=config["hidden"], seed=config["seed"] if seed is None else seed,
-        learning_rate=config["learning_rate"], batch_size=config["batch_size"])
+        learning_rate=config["learning_rate"], batch_size=config["batch_size"], target_transform=target_transform)
+    parent_model = Model.load(resume) if (resume and parent_blend_alpha is not None) else None
     if (model.meta["task"] != config["task"] or model.meta["paths"] != train["paths"] or model.meta["classes"] != classes
             or (resume and model.meta.get("profile") != config["profile"])):
         raise ValueError("checkpoint task, profile, feature schema or classes do not match")
@@ -76,11 +128,40 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         raise ValueError("resume hidden width must match checkpoint; changing the profile does not migrate weights")
     if resume and config["seed"] != model.meta["seed"]:
         raise ValueError("resume profile must preserve the checkpoint's random seed")
+    switched = model.meta.get("target_transform", "none") != target_transform
+    if switched:
+        model.meta["target_transform"] = target_transform
+        if model.meta["task"] == "regression":
+            encoded = _encode_target(train["y"], target_transform)
+            model.meta["target_mean"] = float(encoded.mean())
+            model.meta["target_scale"] = max(float(encoded.std()), 1.0)
     model.meta["profile"] = config["profile"]
     if learning_rate is not None:
         model.meta["learning_rate"] = learning_rate
     if batch_size is not None:
         model.meta["batch_size"] = batch_size
+    if target_calibration not in ("none", "linear_holdout"):
+        raise ValueError("unsupported target calibration")
+    if condition_normalize not in ("none", "kmeans6"):
+        raise ValueError("unsupported condition normalization")
+    if isinstance(condition_clusters, bool) or not isinstance(condition_clusters, int) or not 2 <= condition_clusters <= 32:
+        raise ValueError("condition clusters must be an integer in [2, 32]")
+    condition_switched = False
+    if condition_normalize == "kmeans6":
+        if model.meta["task"] != "regression" or len(model.meta["paths"]) != 24:
+            raise ValueError("condition normalization requires the 24-feature regression schema")
+        centers, sensor_mean, sensor_std, settings_mean, settings_std = _fit_condition_normalization(train["x"], clusters=condition_clusters, columns=condition_columns)
+        condition_switched = model.meta.get("condition_normalization") is None
+        model.set_condition_normalization(centers, sensor_mean, sensor_std, len(train["ids"]), columns=condition_columns,
+                                        settings_mean=settings_mean, settings_std=settings_std)
+    blend_switched = False
+    if parent_blend_alpha is not None:
+        if isinstance(parent_blend_alpha, bool) or not isinstance(parent_blend_alpha, (int, float)) or not 0 < parent_blend_alpha <= 1:
+            raise ValueError("parent blend weight must be in (0, 1]")
+        if parent_model is None:
+            raise ValueError("parent blend requires a resumable parent checkpoint")
+        blend_switched = model.meta.get("parent_blend") is None
+        model.set_parent_blend(parent_model, float(parent_blend_alpha))
     model.validate()
     count = config["epochs"] if epochs is None else epochs
     if type(count) is not int or not 1 <= count <= 10000:
@@ -96,6 +177,19 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     duration = time.monotonic() - started
     if not records:
         raise ValueError("at least one training epoch is required")
+    if target_calibration == "linear_holdout" and model.meta["task"] == "regression":
+        units = [int(re.search(r"_u(\d+)_", identity).group(1)) if re.search(r"_u(\d+)_", identity) else None
+                 for identity in train["ids"]]
+        if any(unit is None for unit in units):
+            raise ValueError("target calibration requires unit identifiers in sample IDs")
+        holdout = np.array([unit % 4 == 0 for unit in units])
+        if int(holdout.sum()) < 1000:
+            raise ValueError("target calibration holdout is too small")
+        predicted = model.predict(train["x"][holdout])
+        design = np.c_[predicted, np.ones(len(predicted))]
+        slope, intercept = np.linalg.lstsq(design, train["y"][holdout], rcond=None)[0]
+        model.meta["target_calibration"] = {"method": "linear_holdout", "slope": float(slope),
+                                            "intercept": float(intercept), "rows": int(holdout.sum())}
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".baseline-", dir=output.parent) as temporary:
         staging = Path(temporary) / "result"
@@ -104,7 +198,13 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         model.save(checkpoint)
         report = {"format": "contest.cpu-baseline-report.v1", "profile": config["profile"], "task": config["task"],
                   "purpose": "development_reference", "official_scoring_ready": False, "device": "cpu", "cpu_threads_requested": _THREADS,
-                  "numpy_version": np.__version__, "python_version": platform.python_version(), "machine": platform.machine(), "stage_id": stage_id, "seed": model.meta["seed"],
+                  "numpy_version": np.__version__, "python_version": platform.python_version(), "machine": platform.machine(), "stage_id": stage_id, "seed": model.meta["seed"], "target_transform": model.meta.get("target_transform", "none"), "target_transform_switched": switched, "target_calibration": model.meta.get("target_calibration"),
+                  "condition_normalization": None if model.condition is None else {
+                      "method": model.condition["method"], "columns": model.condition["columns"], "clusters": int(len(model.condition["centers"])),
+                      "rows": int(model.condition["rows"])},
+                  "condition_normalization_switched": condition_switched,
+                  "parent_blend": None if model.blend is None else {"alpha": model.blend["alpha"], "method": "parent_anchor"},
+                  "parent_blend_switched": blend_switched,
                   "parameter_count": model.meta["parameter_count"], "input_features": len(model.meta["paths"]),
                   "train_rows": len(train["ids"]), "validation_rows": len(validation["ids"]),
                   "train_sha256": train["sha256"], "validation_sha256": validation["sha256"],
@@ -112,10 +212,10 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                   "checkpoint_sha256": checkpoint_digest(checkpoint), "initial_steps": initial_steps,
                   "initial_epochs": initial_epochs, "final_steps": model.meta["steps"], "final_epochs": model.meta["epochs"],
                   "training_seconds": duration, "learning_rate": model.meta["learning_rate"], "batch_size": model.meta["batch_size"],
-                  "validation_before": validation_before, "validation_after": records[-1]["validation"],
+                  "validation_before": validation_before, "validation_after": metrics(model, validation),
                   "configuration": {"hidden": model.meta["hidden"], "activation": "tanh", "optimizer": "Adam",
                       "adam_beta1": .9, "adam_beta2": .999, "adam_epsilon": 1e-8, "gradient_clip_norm": 5.0,
-                      "feature_clip": [-10.0, 10.0], "normalization": "initial_training_mean_std",
+                      "feature_clip": [-10.0, 10.0], "normalization": "condition_wise_sensor_mean_std" if model.condition is not None else "initial_training_mean_std",
                       "learning_rate": model.meta["learning_rate"], "batch_size": model.meta["batch_size"],
                       "requested_epochs": count, "classes": model.meta["classes"]},
                   "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py")},
@@ -143,12 +243,23 @@ def main():
     parser.add_argument("--seed", type=int)
     parser.add_argument("--stage-id", default="baseline")
     parser.add_argument("--label-provenance", help="Required for B: JSON with status and method; declared approval is not verified here")
+    parser.add_argument("--target-transform", choices=("none", "sqrt", "log1p"), default="none", help="Optional regression target transform; default off")
+    parser.add_argument("--target-calibration", choices=("none", "linear_holdout"), default="none", help="Optional post-hoc linear calibration fitted on held-out training engines; default off")
+    parser.add_argument("--condition-normalize", choices=("none", "kmeans6"), default="none", help="Optional operating-condition sensor normalization (k-means clusters on the first 3 feature columns, statistics from train only); default off")
+    parser.add_argument("--condition-clusters", type=int, default=6, help="Number of k-means clusters for --condition-normalize (2..32, default 6)")
+    parser.add_argument("--condition-columns", choices=("prefix3", "settings"), default="settings", help="Feature columns used for condition clustering: settings (default) uses the trailing 3 settings columns with standardized distance; prefix3 keeps the legacy first-three-columns behaviour")
+    parser.add_argument("--parent-blend-alpha", type=float, default=None, help="Optional conservative anchor to the parent network; alpha in (0, 1] is the weight on the new model; default off")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
         parser.error("epochs must be in 1..10000")
+    if args.parent_blend_alpha is not None and not 0 < args.parent_blend_alpha <= 1:
+        parser.error("parent blend alpha must be in (0, 1]")
     report = train_run(args.profile, args.train, args.validation, args.output, resume=args.resume or args.from_baseline,
         epochs=args.epochs, learning_rate=args.learning_rate, batch_size=args.batch_size, seed=args.seed,
-        stage_id=args.stage_id, label_provenance=args.label_provenance)
+        stage_id=args.stage_id, label_provenance=args.label_provenance, target_transform=args.target_transform, target_calibration=args.target_calibration,
+        condition_normalize=args.condition_normalize,
+        condition_clusters=args.condition_clusters, condition_columns=args.condition_columns,
+        parent_blend_alpha=args.parent_blend_alpha)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 

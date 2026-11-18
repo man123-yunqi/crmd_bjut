@@ -3,6 +3,7 @@ better, does not break the worst group, and stays within the compute budget."""
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 EPS = 1e-9
@@ -10,7 +11,7 @@ EPS = 1e-9
 
 def _primary(metrics: dict[str, Any], metric: str) -> float | None:
     value = metrics.get(metric)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
     return float(value)
 

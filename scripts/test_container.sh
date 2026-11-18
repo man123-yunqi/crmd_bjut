@@ -52,7 +52,7 @@ echo "[i] running one closed-loop cycle (TASK=$TASK, action=$ACTION)"
 docker run "${COMMON[@]}" -e FORCE_ACTION="$ACTION" "$IMAGE" run
 
 echo "[i] running prediction"
-docker run "${COMMON[@]}" "$IMAGE" predict
+docker run "${COMMON[@]}" "$IMAGE" local-predict
 
 DECISION="$(python3 -c "import json;print(json.load(open('$OUT_ABS/output/decision.json'))['decision'])")"
 echo "[i] decision: $DECISION"

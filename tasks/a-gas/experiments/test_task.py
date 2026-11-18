@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import sys
 import tempfile
@@ -13,9 +14,22 @@ sys.path.insert(0,str(HERE))
 from baselines.model import Model
 from baselines.data import read_dataset
 from baselines.pair_head import fit_pair_head
+from baselines.train import train_run
+from baselines.model import checkpoint_digest
 import numpy as np
 import adapter
+from issue2_audit import fixtures, eligibility, diagnostic
 PACK=HERE.parents[1]/'竞赛训练包/cpu-a-guide-20261110-v1'
+
+
+def limited_batch(path, target, count):
+    rows=[json.loads(line) for line in (PACK/'public/train.jsonl').read_text().splitlines()]
+    selected=[]
+    for row in rows:
+        if row['answer']!=target or sum(item['answer']==target for item in selected)<count:
+            selected.append(row)
+    path.write_text(''.join(json.dumps(row)+'\n' for row in selected))
+    return len(selected)
 
 class TaskTests(unittest.TestCase):
     def test_noise_resume_and_inference(self):
@@ -126,5 +140,89 @@ class TaskTests(unittest.TestCase):
             validation=read_dataset(batch['validation'],'classification',second_model.meta['classes'],second_model.meta['paths'])
             answer=adapter.predict(second['checkpoint'],{'features':validation['x'][0].tolist()})
             self.assertAlmostEqual(sum(item['score'] for item in answer['outputs']),1)
+
+    def test_pair_head_source_boundaries_and_retention(self):
+        source=PACK/'checkpoint.npz'
+        validation=PACK/'public/validation.jsonl'
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for target in ('Ethanol','Acetaldehyde'):
+                for count in (0,1,19,20):
+                    name=f'{target}-{count}'
+                    batch=root/f'{name}.jsonl'
+                    rows=limited_batch(batch,target,count)
+                    report=train_run('A',batch,validation,root/name,resume=source,epochs=1,pair_head=True)
+                    head=Model.load(root/name/'checkpoint.npz').meta.get('pair_head')
+                    expected='fitted_from_current_train' if count==20 else 'skipped_insufficient_source'
+                    self.assertEqual(report['configuration']['pair_head']['action'],expected)
+                    self.assertEqual(report['configuration']['pair_head']['source_counts'][target],count)
+                    self.assertEqual(report['train_rows'],rows)
+                    self.assertEqual(head is not None,count==20)
+            full=root/'full'
+            original=train_run('A',PACK/'public/train.jsonl',validation,full,resume=source,
+                               epochs=1,pair_head=True)
+            old_head=Model.load(full/'checkpoint.npz').meta['pair_head']
+            small=root/'small.jsonl'
+            limited_batch(small,'Acetaldehyde',1)
+            for flag,expected in ((False,'retained_without_refit'),(True,'retained_insufficient_source')):
+                out=root/f'retain-{flag}'
+                report=train_run('A',small,validation,out,resume=full/'checkpoint.npz',
+                                 epochs=1,pair_head=flag)
+                self.assertEqual(report['configuration']['pair_head']['action'],expected)
+                self.assertEqual(Model.load(out/'checkpoint.npz').meta['pair_head'],old_head)
+
+    def test_specific_confusion_rule_fixtures(self):
+        cases=fixtures()
+        self.assertTrue(cases['high_a_to_e']['eligible'])
+        self.assertTrue(cases['high_a_to_e']['accept'])
+        self.assertFalse(cases['high_a_to_other']['eligible'])
+        self.assertEqual(cases['high_a_to_other']['before']['acetaldehyde_recall'],.8)
+        self.assertFalse(cases['good_recall']['eligible'])
+        self.assertTrue(cases['threshold_equal']['eligible'])
+        self.assertFalse(cases['threshold_equal']['accept'])
+        before=cases['high_a_to_e']['before']
+        self.assertEqual(before['support']['Acetaldehyde'],20)
+        self.assertEqual(before['acetaldehyde_to_ethanol'],4)
+        self.assertFalse(eligibility(before,{'Ethanol':19,'Acetaldehyde':20})[0])
+        self.assertFalse(eligibility(before,{'Ethanol':20,'Acetaldehyde':19})[0])
+        no_a=diagnostic([0,0],[0,0])
+        self.assertIsNone(no_a['acetaldehyde_to_ethanol_rate'])
+        self.assertFalse(eligibility(no_a,{'Ethanol':20,'Acetaldehyde':20})[0])
+
+    def test_accept_reject_then_train_from_selected_parent(self):
+        source=PACK/'checkpoint.npz'
+        batch={'train':str(PACK/'public/train.jsonl'),
+               'validation':str(PACK/'public/validation.jsonl')}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            accepted=adapter.train(str(source),batch,{'output_dir':str(root/'accepted'),
+                'epochs':1,'pair_head':True})
+            chosen=Path(accepted['checkpoint'])
+            chosen_sha=checkpoint_digest(chosen)
+            rejected=adapter.train(str(chosen),batch,{'output_dir':str(root/'rejected'),
+                'epochs':1,'learning_rate':.02})
+            self.assertLess(adapter.evaluate(rejected['checkpoint'],batch['validation'])['metrics']['macro_f1'],
+                            adapter.evaluate(str(chosen),batch['validation'])['metrics']['macro_f1'])
+            self.assertEqual(adapter.rollback(rejected['checkpoint']),str(chosen.resolve()))
+            self.assertEqual(checkpoint_digest(chosen),chosen_sha)
+            # This local decision fixture rejects the second candidate; no platform gate is implied.
+            next_round=adapter.train(str(chosen),batch,{'output_dir':str(root/'next'),
+                'epochs':1})
+            self.assertEqual(adapter.rollback(next_round['checkpoint']),str(chosen.resolve()))
+            report=json.loads((root/'next'/'training.json').read_text())
+            self.assertEqual(report['parent_checkpoint_sha256'],chosen_sha)
+            self.assertEqual(checkpoint_digest(chosen),chosen_sha)
+            self.assertEqual(Model.load(next_round['checkpoint']).meta['pair_head'],
+                             Model.load(chosen).meta['pair_head'])
+            validation=read_dataset(batch['validation'],'classification',
+                Model.load(chosen).meta['classes'])
+            for item in (chosen,Path(rejected['checkpoint']),Path(next_round['checkpoint'])):
+                scores=Model.load(item).predict(validation['x'])
+                self.assertTrue(np.isfinite(scores).all())
+                self.assertTrue(np.all(np.sum(scores==scores.max(axis=1,keepdims=True),axis=1)==1))
+            missing=root/'missing'/'checkpoint.npz'
+            (root/'missing').mkdir()
+            (root/'missing'/'checkpoint.parent.json').write_text(json.dumps({'parent':str(root/'deleted.npz')}))
+            self.assertIsNone(adapter.rollback(str(missing)))
 
 if __name__=='__main__':unittest.main()

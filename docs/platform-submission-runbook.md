@@ -1,5 +1,8 @@
 # 平台提交操作手册
 
+> **2026-11-17 当前进展**：新 SDK v2 校验通过，但唯一一次试运行 `9923c25e9bf7fe06aebbdd35552841ca` 已失败，类型 unknown、详细报告为空，平台要求联系管理员核查、暂勿重复运行。见 [`competition-flow-and-diagnosis.md`](competition-flow-and-diagnosis.md) 及 [`platform-submission-draft.md`](platform-submission-draft.md)。最新镜像为 `dist/sdk-v2-b-9719ed9/harness-sdk-v2.tar`，下文旧 `dist/harness.tar` 路径仅作历史参考，不能再次上传或重跑旧版本。
+> 现行页面点击指定版本的“试运行训练与评测”会直接创建运行，没有额外确认弹窗；按钮点击后必须先核对运行列表，不能因未出现弹窗而重复点击。旧辅助脚本会选择第一个匹配按钮，已有多个版本时不要直接运行。
+
 平台：<https://rsi-index.115.zone/>
 账号：队长账号（王福明）
 截止：11 月 18 日 17:00

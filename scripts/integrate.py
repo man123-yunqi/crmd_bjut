@@ -24,6 +24,7 @@ import json
 import shutil
 import subprocess
 import sys
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,11 @@ SOURCE_ITEMS = [
     "scripts",
     "tests",
     "docs",
+    "vendor",
+    "docker",
+    "Dockerfile",
+    ".dockerignore",
+    "contest_submission.py",
     "README.md",
     "requirements.txt",
     ".gitignore",
@@ -114,6 +120,8 @@ def _ignore(directory: str, names: list[str]) -> list[str]:
             or name.endswith(".pyc")
             or name.endswith(".npz")
             or name.endswith(".vhdx")
+            or name.endswith(".egg-info")
+            or name == "build"
         ):
             skipped.append(name)
     return skipped
@@ -382,15 +390,18 @@ Harness 接收批次数据，完成漂移检测、原因诊断、实验优化、
 
 1. **漂移检测**：对输入特征计算 PSI 与近似 KS，对分类任务计算标签分布 TV
    距离，对回归任务计算目标分布偏移。全部为 NumPy 实现，不依赖外部模型。
-2. **原因诊断**：优先调用 PyTRiO 千问模型（默认 Qwen3.8-27B，关闭思考），
-   返回受 schema 校验的结构化诊断；调用失败或返回非法 JSON 时自动回退规则诊断。
+2. **原因诊断**：正式运行通过官方 SDK 的宿主 RPC 调用指定千问模型，
+   记录真实回执；模型文本无法解析可规则降级，但 RPC/回执失败不能伪造完成。
 3. **实验优化**：动作从白名单选择——保持、继续训练、降低学习率、增加轮数、回滚。
    模型层与策略层解耦，LLM 不能直接执行文件操作或绕过门禁。
 4. **效果评估**：比较主指标、最差分组指标和训练资源消耗。
-5. **上线或回滚**：满足门禁则提升为当前模型，否则保留原模型；
-   性能下滑超过阈值且存在上一检查点时强制回滚。
+5. **上线或回滚**：新候选同时通过本地安全门禁与宿主公开指标门禁后，
+   由真实模型回复在允许列表中选择；否则保留父模型。回滚只恢复平台允许的历史产物，
+   在当前公开验证集核验，不拿不同阶段指标直接比较。
 
-## 3. 实验证据
+正式协议为 `contest.harness.workspace.v2`，SDK 1.0.2；本地离线宿主测试不等于真实平台通过。
+
+## 3. 实验证据（原公开包本地实验，非平台成绩）
 
 | 任务 | 当前指标 | 决策记录数 |
 | --- | --- | --- |
@@ -434,48 +445,54 @@ Harness 接收批次数据，完成漂移检测、原因诊断、实验优化、
 def _run_doc(team: str) -> str:
     return f"""# 运行说明
 
-## 1. 环境
+队伍：{team}
 
-- Linux / WSL2 Ubuntu 22.04
-- Python 3.12
-- NumPy 1.26.4
-- SwanLab 0.10.5
-- 4 核 CPU、8 GB 内存、无 GPU、无外网（评测环境）
+## 1. 环境和安装
 
-## 2. 安装
+Python 3.12、NumPy 1.26.4、官方 contest_harness 1.0.2；开发实验使用 SwanLab 0.10.5。
+在源码根目录安装 `requirements.txt`。评测容器为 Linux、4 核 8 GB、无 GPU、无外网。
 
-```bash
-python -m venv .venv
-.venv/bin/pip install -r requirements.txt
+## 2. 正式平台入口
+
+```text
+python3 /app/harness.py describe
+python3 /app/harness.py train
+python3 /app/harness.py predict
 ```
 
-## 3. 初始化与运行
+训练由平台通过 stdin 发送 start 帧，使用冻结合同提供的数据路径和父产物。
+公开数据默认位于 `/data`，父模型位于 `/previous`，原生状态位于只读 `/state`；
+写入仅发生在 `/workspace`。候选、状态和最终选择通过 SDK 提交，不是写文件后自行退出。
+
+模型调用使用 `rnd.model()` 的宿主网关，Key 只填平台密钥栏；每轮必须引用真实回执。
+预测从 stdin 读取 task/inputs，在读取下一行前输出并刷新，使用 `/model` 中选中产物自己的代码与检查点。
+
+## 3. 本地复现
 
 ```bash
-python -m harness.cli init --config configs/harness-a.example.json
-python -m harness.cli run  --config configs/harness-a.example.json --batch <批次目录>
-python -m harness.cli status --config configs/harness-a.example.json
+python -m unittest discover -s tests -v
+python scripts/test_sdk_offline.py
+python scripts/sdk_smoke.py --task A --rounds 2
+python scripts/sdk_smoke.py --task A --rounds 2 --full-data --image aiplus-harness:sdk-v2
 ```
 
-B/C 使用对应配置；批次目录需包含 train.jsonl 与 validation.jsonl。
+B/C 替换任务代号。真实训练测试需要另行取得公开训练包，不包含在材料包里。
+离线宿主的模型回执为明确标记的替身，不消耗额度，也不产生平台成绩。
+完整说明见源码 `docs/sdk-integration.md`。
 
-## 4. 输入输出协议
+## 4. 失败处理
 
-- 分类：`{{"outputs": [{{"label": str, "score": float}}, ...]}}`
-- 回归：`{{"outputs": {{"value": float}}}}`
+- RPC/模型回执失败：明确失败，不伪造完成。
+- 有有效模型回执但文本不合法：可规则降级，最终选择保守保留父模型。
+- 本地训练超时或失败：记录错误，在宿主正常时保留父模型。
+- 本地或宿主门禁未通过：拒绝候选。
+- 宿主公开指标字段无法识别：保守保留父模型并记录原因，不能以本地指标冒充平台分数。
+- 回滚只选择本轮允许恢复的历史产物，并在当前公开验证集上核验。
 
-## 5. 失败处理
+## 5. 验证边界
 
-- LLM 不可用：自动回退规则诊断，闭环继续。
-- 训练失败：记录 error，当前模型保持不变。
-- 指标不达标：拒绝候选，保留原检查点。
-- 性能严重下滑：存在上一检查点时强制回滚。
-
-## 6. 复现
-
-- 代码版本：见压缩包内 Git 提交说明或提交哈希
-- 数据版本：竞赛训练包公开数据，SHA256 见训练产物 training.json
-- 模型调用：PyTRiO OpenAI 兼容接口，模型 ID 由环境变量注入
+历史实验指标与 SDK 离线测试都不是隐藏测试或正式平台成绩。
+新镜像尚需队长确认上传、新建版本并进行真实平台试运行。
 """
 
 
@@ -484,9 +501,9 @@ def _swanlab_doc() -> str:
 
 | 任务 | 实验名 | 链接 | 公开检查 |
 | --- | --- | --- | --- |
-| A |  |  | [ ] |
-| B |  |  | [ ] |
-| C |  |  | [ ] |
+| A | 公开基线与改进实验 | https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/vlfechku | 待提交前复核 |
+| B | RUL 续训实验 | https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/j8hslv35 | 待提交前复核 |
+| C | RUL 与种子方差实验 | https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/uzrlhxse | 待提交前复核 |
 
 要求：每条链接在未登录状态可访问，至少覆盖三次迭代。
 """
@@ -495,9 +512,9 @@ def _swanlab_doc() -> str:
 def _compliance_doc() -> str:
     return """# 合规声明
 
-- [ ] 只调用 PyTRiO 提供的千问 3.8-27B / 3.5-4B，不使用其他模型
+- [ ] 正式容器只通过官方 SDK 的宿主 RPC 调用赛事允许的模型，使用真实回执
 - [ ] 不使用 Embedding 模型
-- [ ] 不访问 PyTRiO 之外的任何外部 API
+- [ ] 正式容器不直连外部模型 API，真实端点和密钥由宿主持有
 - [ ] 镜像中不包含模型权重、训练数据、API Key
 - [ ] 只使用公开训练/验证数据，不使用隐藏测试标签
 - [ ] 开源组件、预训练模型、第三方素材逐项说明
@@ -514,8 +531,8 @@ def package(team: str, captain: str) -> Path:
 
     name = f"智训引擎—{team}—{captain}"
     dest = DIST / name
-    if dest.exists():
-        shutil.rmtree(dest)
+    if dest.exists() or (DIST / (name + ".zip")).exists():
+        raise FileExistsError(f"不覆盖已有材料包：{dest}；请用 --output-dir 指定新目录")
     folders = {
         "method": dest / "01_方法说明",
         "validation": dest / "02_验证JSON",
@@ -565,8 +582,30 @@ def package(team: str, captain: str) -> Path:
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
 
-    archive = shutil.make_archive(str(DIST / name), "zip", root_dir=DIST, base_dir=name)
-    size_mb = Path(archive).stat().st_size / (1024 * 1024)
+    # 为包含未提交修改的交付保留逐文件摘要，不把旧 HEAD 冒充新版本。
+    source_root = folders["source"]
+    version = {"generated_at": now(), "kind": "working-tree-source-snapshot",
+               "git_base_commit": None, "working_tree_dirty": None,
+               "files": {p.relative_to(source_root).as_posix(): sha256_file(p)
+                         for p in sorted(source_root.rglob("*")) if p.is_file()}}
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+    status = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
+    if commit.returncode == 0:
+        version["git_base_commit"] = commit.stdout.strip()
+    if status.returncode == 0:
+        version["working_tree_dirty"] = bool(status.stdout.strip())
+    (folders["attach"] / "源码版本清单.json").write_text(
+        json.dumps(version, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    sdk_validation = ROOT / "docs" / "sdk-validation.md"
+    if sdk_validation.is_file():
+        shutil.copy2(sdk_validation, folders["attach"] / "SDK离线验收说明.md")
+    archive = DIST / (name + ".zip")
+    with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False) as output:
+        for path in sorted(dest.rglob("*")):
+            if path.is_file():
+                output.write(path, path.relative_to(DIST).as_posix())
+    size_mb = archive.stat().st_size / (1024 * 1024)
     count = sum(1 for _ in dest.rglob("*"))
     print(f"  folder: {dest.relative_to(ROOT)}")
     print(f"  zip:    {Path(archive).relative_to(ROOT)} ({size_mb:.2f} MB, {count} items)")
@@ -574,6 +613,7 @@ def package(team: str, captain: str) -> Path:
 
 
 def main() -> int:
+    global DIST
     defaults = _team_defaults()
     parser = argparse.ArgumentParser(description="Integration helper")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -583,7 +623,12 @@ def main() -> int:
         cmd = sub.add_parser(name)
         cmd.add_argument("--team", default=defaults.get("team_name", "队伍名称"))
         cmd.add_argument("--captain", default=defaults.get("captain", "队长姓名"))
+        cmd.add_argument("--output-dir", type=Path, default=DIST,
+                         help="材料输出目录；已存在的同名包不会被覆盖")
     args = parser.parse_args()
+    if hasattr(args, "output_dir"):
+        DIST = args.output_dir.resolve()
+        DIST.mkdir(parents=True, exist_ok=True)
 
     if args.command == "check":
         return 0 if check() else 1

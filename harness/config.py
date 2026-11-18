@@ -43,7 +43,7 @@ DEFAULTS: dict[str, Any] = {
         "allow_rollback": True,
         "pair_head_min_train": 20,
         "pair_head_min_support": 20,
-        "pair_head_max_recall": 0.9,
+        "pair_head_min_confusion": 0.1,
     },
     "llm": {
         "enabled": False,
