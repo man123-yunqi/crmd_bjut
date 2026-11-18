@@ -97,11 +97,11 @@ def sdk_options(config: dict[str, Any], parent_meta: dict, train: dict, classes:
                      "--condition-columns", "settings"]
             if (not parent_meta.get("parent_blend") and not parent_meta.get("target_calibration")
                     and parent_meta.get("target_transform", "none") == "none"):
-                extra += ["--parent-blend-alpha", "0.25"]
+                extra += ["--parent-blend-alpha", "0.45"]
         options["condition_finetune"] = {
             "name": "condition_finetune", "epochs": 150, "learning_rate": 0.001, "batch_size": 256,
             "extra_train_args": extra,
-            "mechanism": "首次从训练数据拟合 settings 工况统计，普通父可锚定新模型权重0.25；后续保留已有统计与锚点。",
+            "mechanism": "首次从训练数据拟合 settings 工况统计，普通父可锚定新模型权重0.45；后续保留已有统计与锚点。",
             "risk": "条件化不保持初始输出，必须与切换前真实父测量比较；检查 NASA 和最大高估，不重复锚定复杂父。",
         }
     return options

@@ -227,7 +227,7 @@ class ActionTests(unittest.TestCase):
         action = actions.sdk_options(config, {}, data, [])["condition_finetune"]
         self.assertEqual((action["epochs"], action["learning_rate"], action["batch_size"]), (150, 0.001, 256))
         self.assertEqual(action["extra_train_args"], ["--condition-normalize", "kmeans6", "--condition-clusters", "6",
-                                                     "--condition-columns", "settings", "--parent-blend-alpha", "0.25"])
+                                                     "--condition-columns", "settings", "--parent-blend-alpha", "0.45"])
         for meta in ({"condition_normalization": {"method": "kmeans6"}},
                      {"condition_normalization": {"method": "kmeans6"}, "parent_blend": {"alpha": 0.25}}):
             with self.subTest(parent=meta):
