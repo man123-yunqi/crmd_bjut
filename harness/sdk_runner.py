@@ -253,6 +253,22 @@ def train(rnd):
     if initial_error or not _optional_time_available(config):
         action = actions.build(config, "keep")
         fallbacks.append({"step": "optimization", "reason": "父模型评估失败或本地计算截止，跳过优化"})
+    # 已验证的任务路径：弱父先完整续训，强父再做头拟合；C 未条件化父只走工况微调。
+    # 替换会写入 local_fallbacks，模型仍可选择保留父模型，门禁不降低。
+    if action["name"] in actions.TRAINING_ACTIONS:
+        parent_f1 = (before.get("metrics") or {}).get("macro_f1")
+        if (rnd.dataset_key == "C" and not parent_meta.get("condition_normalization")
+                and "condition_finetune" in options):
+            fallbacks.append({"step": "action_substitution",
+                              "reason": "C 未条件化父：普通重训尾部风险不可接受，改用已验证的 condition_finetune"})
+            action = options["condition_finetune"]
+        elif (rnd.dataset_key == "A" and not parent_meta.get("ethylene_head")
+              and "fit_ethylene_head" in options
+              and isinstance(parent_f1, (int, float))
+              and parent_f1 >= float(config.get("actions", {}).get("head_min_parent_f1", 0.85))):
+            fallbacks.append({"step": "action_substitution",
+                              "reason": "A 强父且尚无乙烯头：普通续训改用已验证的乙烯头拟合"})
+            action = options["fit_ethylene_head"]
     # 同一父模型、同一训练/验证数据、同一动作的行为是确定的；已完成测量并被拒绝的实验
     # 原样重跑只会得到同一结果，跳过执行，但仍保留证据供模型决策。
     experiment_signature = None

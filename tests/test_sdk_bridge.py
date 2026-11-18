@@ -158,6 +158,18 @@ class BridgeTests(unittest.TestCase):
                 "inputs": {"features": list(range(24))}, "answer": float(100 + i)})
                 for i in range(40)), encoding="utf-8")
 
+    def configure_a_head(self, macro_f1=0.92):
+        classes = ["Ethanol", "Ethylene", "Ammonia", "Acetaldehyde", "Acetone", "Toluene"]
+        self.rnd.dataset_key = "A"
+        self.rnd.frame = {"current_validation": {"macro_f1": macro_f1, "accuracy": 0.97}}
+        self.rnd.action = "retrain"
+        self.profile = {"task": "classification", "profile": "A", "classes": classes}
+        rows = [{"id": f"{name}-{index}", "inputs": {"x": column * 100 + index}, "answer": name}
+                for column, name in enumerate(classes) for index in range(20)]
+        payload = "\n".join(json.dumps(row) for row in rows)
+        for path in (self.rnd.data.train_path, self.rnd.data.validation_path):
+            path.write_text(payload, encoding="utf-8")
+
     def test_condition_risk_rejects_better_rmse_despite_model_selection(self):
         self.configure_c()
         self.run_bridge(before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
@@ -452,6 +464,28 @@ class BridgeTests(unittest.TestCase):
                         after_metrics={"rmse": 90.0, "nasa_score": 2000.0, "max_overestimate": 9.0})
         self.assertFalse(self.rnd.decision["condition_risk_gate"]["accepted"])
         self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
+
+    def test_c_plain_parent_switches_retrain_to_condition_finetune(self):
+        self.configure_c(action="retrain")
+        self.run_bridge(before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
+                        after_metrics={"rmse": 90.0, "nasa_score": 900.0, "max_overestimate": 9.0})
+        self.assertEqual(self.rnd.decision["action"]["name"], "condition_finetune")
+        self.assertTrue(any(item["step"] == "action_substitution"
+                            for item in self.rnd.decision["local_fallbacks"]))
+
+    def test_a_strong_parent_switches_retrain_to_ethylene_head(self):
+        self.configure_a_head(0.92)
+        self.run_bridge(before_metrics={"macro_f1": 0.92}, after_metrics={"macro_f1": 0.925})
+        self.assertEqual(self.rnd.decision["action"]["name"], "fit_ethylene_head")
+        self.assertTrue(any(item["step"] == "action_substitution"
+                            for item in self.rnd.decision["local_fallbacks"]))
+
+    def test_a_weak_parent_keeps_full_retrain(self):
+        self.configure_a_head(0.72)
+        self.run_bridge(before_metrics={"macro_f1": 0.72}, after_metrics={"macro_f1": 0.90})
+        self.assertEqual(self.rnd.decision["action"]["name"], "retrain")
+        self.assertFalse(any(item["step"] == "action_substitution"
+                             for item in self.rnd.decision["local_fallbacks"]))
 
     def test_c_rollback_must_pass_condition_risk_gate(self):
         self.configure_c(action="rollback")

@@ -44,6 +44,7 @@ DEFAULTS: dict[str, Any] = {
         "pair_head_min_train": 20,
         "pair_head_min_support": 20,
         "pair_head_min_confusion": 0.1,
+        "head_min_parent_f1": 0.85,
     },
     "llm": {
         "enabled": False,
