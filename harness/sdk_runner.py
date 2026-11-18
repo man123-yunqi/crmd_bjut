@@ -311,8 +311,9 @@ def train(rnd):
             local_after = baseline.evaluate(config, training_report["checkpoint"], str(rnd.data.validation_path))
             local_after["training_seconds"] = training_report["wall_seconds_measured_by_harness"]
             local_gate = gates.compare(config, before, local_after)
-            if rnd.dataset_key == "C" and (action["name"] == "condition_finetune"
-                    or parent_meta.get("condition_normalization") or parent_meta.get("parent_blend")):
+            if rnd.dataset_key == "C":
+                # C 的任何训练动作都可能改变尾部风险；配置参数也能注入工况归一化，
+                # 因此不能只按动作名或父模型标记判断是否检查。
                 risk_gate = _condition_risk_gate(before, local_after)
         except baseline.BaselineError as exc:
             error = str(exc)

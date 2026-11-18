@@ -445,6 +445,14 @@ class BridgeTests(unittest.TestCase):
         self.run_bridge(saved=saved)
         self.assertTrue(hasattr(self, "training_call"))
 
+    def test_c_ordinary_retrain_with_condition_args_cannot_bypass_risk(self):
+        self.configure_c(action="retrain")
+        self.config["extra_train_args"] = ["--condition-normalize", "kmeans6"]
+        self.run_bridge(before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
+                        after_metrics={"rmse": 90.0, "nasa_score": 2000.0, "max_overestimate": 9.0})
+        self.assertFalse(self.rnd.decision["condition_risk_gate"]["accepted"])
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
+
     def test_c_rollback_must_pass_condition_risk_gate(self):
         self.configure_c(action="rollback")
         self.rnd.selection = "previous"
