@@ -17,7 +17,7 @@ import numpy as np
 from contest_harness.errors import HarnessError
 from contest_harness.round import ModelReceipt, Round
 
-from harness import baseline, gates, sdk_runner
+from harness import baseline, gates, sdk_runner, state
 from harness.config import DEFAULTS, REPO_ROOT
 from scripts.sdk_smoke import OfflineHost, digest, validate_training_progress
 
@@ -407,6 +407,67 @@ class BridgeTests(unittest.TestCase):
                                "previous_artifact_id": "unknown-artifact"})
         self.assertEqual(self.rnd.final["configuration"]["parent_checkpoint_sha256"], "sha256:parent")
         self.assertEqual(self.rnd.restored, [])
+
+    def _signature(self, **action):
+        base = {"name": "retrain", "epochs": 3, "learning_rate": 0.003, "extra_train_args": []}
+        base.update(action)
+        return {"parent_checkpoint_sha256": "sha256:parent",
+                "train_sha256": state.checkpoint_sha256(self.rnd.data.train_path),
+                "validation_sha256": state.checkpoint_sha256(self.rnd.data.validation_path),
+                "action": base}
+
+    def test_identical_failed_experiment_is_not_retrained(self):
+        saved = {"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "A",
+                 "decisions": [{"round_index": 1, "decision": "reject", "error": None,
+                                "experiment_signature": self._signature()}]}
+        self.run_bridge(saved=saved)
+        self.assertFalse(hasattr(self, "training_call"))
+        self.assertEqual(self.rnd.decision["repeat_of_round"], 1)
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
+        self.assertEqual(self.rnd.final["configuration"]["repeat_of_round"], 1)
+        self.assertTrue(any(item["step"] == "repeat_experiment"
+                            for item in self.rnd.final["configuration"]["local_fallbacks"]))
+
+    def test_changed_training_data_allows_the_same_experiment(self):
+        signature = self._signature()
+        signature["train_sha256"] = "sha256:previous-batch"
+        saved = {"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "A",
+                 "decisions": [{"round_index": 1, "decision": "reject", "error": None,
+                                "experiment_signature": signature}]}
+        self.run_bridge(saved=saved)
+        self.assertTrue(hasattr(self, "training_call"))
+        self.assertIsNone(self.rnd.decision["repeat_of_round"])
+
+    def test_errored_experiment_may_be_retried(self):
+        saved = {"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "A",
+                 "decisions": [{"round_index": 1, "decision": "error_keep", "error": "测试超时",
+                                "experiment_signature": self._signature()}]}
+        self.run_bridge(saved=saved)
+        self.assertTrue(hasattr(self, "training_call"))
+
+    def test_c_rollback_must_pass_condition_risk_gate(self):
+        self.configure_c(action="rollback")
+        self.rnd.selection = "previous"
+        self.rnd.artifacts = [{"artifact_id": "previous", "artifact": {"checkpoint_paths": ["checkpoint.npz"]}}]
+        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                               "previous_artifact_id": "previous"},
+                        before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
+                        after_metrics={"rmse": 90.0, "nasa_score": 2000.0, "max_overestimate": 20.0})
+        self.assertFalse(self.rnd.decision["condition_risk_gate"]["accepted"])
+        self.assertEqual(self.rnd.model_inputs[-1]["allowed_artifact_ids"], ["parent"])
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
+
+    def test_c_rollback_passes_when_risk_not_worse(self):
+        self.configure_c(action="rollback")
+        self.rnd.selection = "previous"
+        self.rnd.artifacts = [{"artifact_id": "previous", "artifact": {"checkpoint_paths": ["checkpoint.npz"]}}]
+        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                               "previous_artifact_id": "previous"},
+                        before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
+                        after_metrics={"rmse": 90.0, "nasa_score": 900.0, "max_overestimate": 9.0})
+        self.assertTrue(self.rnd.decision["condition_risk_gate"]["accepted"])
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "previous")
+        self.assertEqual(self.rnd.decision["decision"], "rollback")
 
 
 class ContractTests(unittest.TestCase):

@@ -253,6 +253,29 @@ def train(rnd):
     if initial_error or not _optional_time_available(config):
         action = actions.build(config, "keep")
         fallbacks.append({"step": "optimization", "reason": "父模型评估失败或本地计算截止，跳过优化"})
+    # 同一父模型、同一训练/验证数据、同一动作的行为是确定的；已完成测量并被拒绝的实验
+    # 原样重跑只会得到同一结果，跳过执行，但仍保留证据供模型决策。
+    experiment_signature = None
+    repeat_of_round = None
+    if action["name"] in actions.SDK_TRAINING_ACTIONS:
+        experiment_signature = {
+            "parent_checkpoint_sha256": rnd.parent.checkpoint_sha256,
+            "train_sha256": data_hashes["train_sha256"],
+            "validation_sha256": data_hashes["validation_sha256"],
+            "action": {"name": action["name"], "epochs": action.get("epochs"),
+                       "learning_rate": action.get("learning_rate"),
+                       "extra_train_args": (list(action["extra_train_args"])
+                                            if "extra_train_args" in action
+                                            else list(config.get("extra_train_args") or []))},
+        }
+        prior = next((item for item in reversed(saved.get("decisions", []))
+                      if item.get("experiment_signature") == experiment_signature
+                      and item.get("decision") == "reject" and not item.get("error")), None)
+        if prior is not None:
+            repeat_of_round = prior.get("round_index")
+            fallbacks.append({"step": "repeat_experiment",
+                              "reason": "同一父模型、同一训练/验证数据与同一配置已完成测量并被拒绝，本轮不重复训练"})
+            action = actions.build(config, "keep")
     hypothesis = (f"{action['name']}：{diagnosis.get('cause') or diagnosis.get('rationale') or '根据公开证据保守处理'}")[:900]
     calls = [diagnostic_call]
     selected = rnd.parent.artifact_id
@@ -339,9 +362,12 @@ def train(rnd):
             restored_config["package_root"] = str(restored)
         try:
             rollback_eval = baseline.evaluate(restored_config, str(restored / checkpoints[0]), str(rnd.data.validation_path))
+            if rnd.dataset_key == "C":
+                # 与训练分支对称：恢复的模型同样不得让 NASA 或最大高估变差。
+                risk_gate = _condition_risk_gate(before, rollback_eval)
             local_gate = gates.compare(config, before, rollback_eval)
             # 不拿旧阶段的平台指标与当前阶段硬比；恢复后当前验证集的本地门禁只作安全检查。
-            if local_gate["accepted"]:
+            if local_gate["accepted"] and (risk_gate is None or risk_gate["accepted"]):
                 eligible.append(previous_id)
         except baseline.BaselineError as exc:
             error = str(exc)
@@ -384,6 +410,7 @@ def train(rnd):
               "parent_checkpoint_sha256": rnd.parent.checkpoint_sha256,
               "selected_artifact_id": selected, "decision": decision,
               "hypothesis": hypothesis, "reason": reason, "action": action,
+              "experiment_signature": experiment_signature, "repeat_of_round": repeat_of_round,
               "pair_head": pair_head, "diagnosis": diagnosis, "local_safety_gate": local_gate,
               "platform_gate": host_gate, "local_parent_diagnostics": before,
               "local_candidate_diagnostics": local_after, "condition_risk_gate": risk_gate,
@@ -397,7 +424,8 @@ def train(rnd):
     recent = list(saved.get("decisions", []))[-9:]
     recent.append({key: record[key] for key in ("round_index", "parent_artifact_id", "selected_artifact_id",
                                                "decision", "hypothesis", "reason", "action",
-                                               "local_safety_gate", "condition_risk_gate", "platform_gate")})
+                                               "local_safety_gate", "condition_risk_gate", "platform_gate",
+                                               "experiment_signature", "repeat_of_round", "error")})
     _write(saved_file, {"schema": STATE_SCHEMA, "dataset_key": rnd.dataset_key,
                        "reference": reference, "previous_artifact_id": previous,
                        "last_selected_artifact_id": selected, "decisions": recent})
@@ -425,6 +453,7 @@ def train(rnd):
                       configuration={"action": action, "decision": decision,
                                      "parent_checkpoint_sha256": rnd.parent.checkpoint_sha256,
                                      "host_metric_contract": host_gate.get("diagnostics") if host_gate else None,
+                                     "repeat_of_round": repeat_of_round,
                                      "local_fallbacks": fallbacks, "state_saved": state_skip is None},
                       seed=parent_meta["seed"], history_ids=[row["id"] for row in history],
                       model_call_ids=list(rnd.call_ids))
