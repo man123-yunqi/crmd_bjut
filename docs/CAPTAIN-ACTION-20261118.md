@@ -155,16 +155,9 @@ python -m harness.cli run --config configs/harness-c.member.json \
 
 ---
 
-## 5. A / B 的已知问题（顺手提醒）
+## 5. A / B 不在本报告范围
 
-| 任务 | 现状配置 | 问题 | 建议 |
-|---|---|---|---|
-| A | `extra: ["--pair-head"]`，`retrain_epochs: 3` | pair-head 相对父模型只 +0.0042，而 A 门禁 `min_delta: 0.005` 是**绝对差** → 会被拒 | 第一轮用 `retrain`（让 MLP 先训到 0.9188 级别）；`--pair-head` 保留；必要时 `retrain_epochs` 提到 10 |
-| B | `retrain_epochs: 120` | 过度训练，候选 RMSE 反而变差（已验证 120 不优） | 改成 `5`，并保留 `--hidden 96 --log1p --weight-decay 0.001`；候选 599.53（相对父 608.66，−1.5%） |
-
-> 注意：`PR #7` 里 A 的配置（`--ethylene-head --head-only`）在**弱父模型**上只有 0.7203（队长 AI 已实测），不要直接用于第一轮。
-
----
+按队员要求，本报告只处理 C，不涉及、也不建议改动 A/B 的任何代码或配置；A/B 由各自负责人决定。C 的镜像与配置只影响 	asks/c-engine/、configs/harness-c.member.json。
 
 ## 6. 时间与顺序
 
