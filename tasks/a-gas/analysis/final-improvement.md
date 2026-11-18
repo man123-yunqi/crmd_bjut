@@ -1,6 +1,6 @@
 # 成员 2：最终任务书下的 A 候选
 
-状态：**队长指定父文件的本地数值门禁已通过，待队长 SDK 集成复核与 SwanLab 补传；尚未正式采用。** 所有数值是公开验证集测量，不是隐藏集或赛事平台成绩。仅修改 `tasks/a-gas/`，队长负责公共参数白名单、SDK、镜像和正式运行。
+状态更新于 2026-11-18：**队长指定父文件的本地数值目标已通过；SDK 已接入并在平台试运行采用同类乙烯头动作；本节指定文件的历史补传状态见文末。** 本节数值来自固定公开验证集，平台运行使用宿主指定的逐轮父模型，具体线上结果见 README。修改范围为 `tasks/a-gas/`，队长负责公共参数白名单、SDK、镜像和正式运行。
 
 ## 问题、方法与数据
 
@@ -116,10 +116,33 @@ python3 experiments/analyze_final.py --parent PARENT.npz \
 
 已完成本地测试：新头支持不足、训练侧证据不足、旧头读取、损坏检查点拒绝、保存重载、后续续训、异常输入、唯一最高分和单行及时输出。新功能 2/2、既有 A 任务 11/11、A 基线 9/9、公共单测 13/13、A 适配器检查通过，均退出码 0。任务书列出的 `scripts/test_sdk_offline.py` 在当前仓库不存在，命令退出码 1（文件不存在），未作为通过项；没有修改公共脚本。`real_model_calls=0`，没有声称 PyTRiO 参与。公开验证已用于比较至少五种本地候选路径，存在选择偏差；有限次失败不推断方法普遍无效。
 
-已有公开基准与历史实验记录：[p10 基线](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/nw3u8nn3)、[lr001](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/4diyicqb)、[balanced 失败对照](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/r00rhwge)。本轮最终候选及消融的 SwanLab 上传**待完成**：Linux SDK 连接 `api.swanlab.cn` 返回 `No route to host`，不能把本地记录或 run 创建尝试写成 FINISHED。恢复联网后需按真实训练时间补传，并在未登录窗口核验直接链接。数据、权重、密钥和运行产物均不入 Git。
+已有公开基准与历史实验记录为 [p10 基线](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/nw3u8nn3)、[lr001](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/4diyicqb)、[balanced 失败对照](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/r00rhwge)。2026-11-17 的上传因 `No route to host` 失败，记录当时保留为 pending。2026-11-18 已按原训练时间完成补传，直接链接与匿名查询结果见文末。数据、权重、密钥和运行产物均不入 Git。
 
 ## SDK 1.0.2 追加核对（2026-11-17）
 
 规则页提供的 `contest-harness-sdk-1.0.2.tar.gz` SHA-256 为 `c676c8beeef69cece9cbec5a633d05dbb9832eb22b6f761913f2315bd1f85133`，本地下载包核对一致。官方 SDK 的 `tests.test_sdk`、`tests.test_contract_regressions`、`tests.test_transport_regressions` 在 Ubuntu 24.04 / Python 3.12.3 下共 15/15 通过。保存的 A 候选经 `adapter.predict` 重载后，拿一条公开验证样本的输出交给 SDK 1.0.2 的 `normalize_output("classification", ...)`，通过六个标签、有限区间分数和唯一最高分校验；该行六个分数之和为 1。A 基线 9/9、新头 2/2、A 任务 11/11 亦重新通过。这只是 SDK 输出合同的局部检查，不等于公共 `describe/train/predict` 全链或赛事宿主验收。
 
-补传脚本 `experiments/upload_final_swanlab.py` 已显式关闭 SwanLab 0.10.5 默认的终端、Git、运行环境、依赖、硬件及监控自动采集，只准备上传上述授权指标、配置与摘要。2026-11-17 再次尝试在线补传时，初始化阶段仍因到 `api.swanlab.cn:443` 的 `No route to host` 退出码 1；公开项目尚无本轮最终候选 run。未改公共网络或越过队长的 SDK、镜像与平台提交权限。
+补传脚本 `experiments/upload_final_swanlab.py` 显式关闭 SwanLab 0.10.5 的终端、Git、运行环境、依赖、硬件及监控自动采集，上传获准指标、配置与摘要。2026-11-17 再次尝试时仍因 `No route to host` 退出码 1；本次 2026-11-18 补传已完成，原失败尝试保留为历史。公共网络、SDK、镜像与平台提交由队长负责。
+
+## 2026-11-18 交付复核
+
+重新加载主候选、仅 MLP 消融、头加 MLP 消融、第二道头四个保存模型，逐项校验完整父/候选 SHA、训练/验证摘要及公开 Accuracy/Macro-F1；均与历史 training.json 相符。主候选相对实际父 +0.005755 达标，两个消融分别 -0.006618、-0.000863，均保留父模型。追加第二道头相对 `c28f58da…25b29a` 的 +0.002924 未达逐轮 +0.005，具体结论见 [追加研究](within-sensor-improvement.md)。
+
+现有测试在 Ubuntu 24.04 / Python 3.12 / NumPy 1.26.4、请求单 BLAS 线程下重跑。A 基线 9/9，A 任务 11/11，Issue #4 的 2/2，第二道头 1/1，共 **23/23**；`check_adapter.py a-gas` 通过。五条命令退出码均为 0，无跳过。测试日志保存在 Git 忽略的 `runs/final-delivery-check-0.log` 至 `-4.log`，汇总为 `runs/final-delivery-checks.json`。
+
+补传脚本支持四条独立实验与 `--dry-run`，每次上传前从实际保存模型重算逐类指标、混淆矩阵及双向误判率。真实训练日期按 Asia/Shanghai 命名，保留原 created_at，历史源码完整摘要作为执行代码依据；旧实验补传不冒充新训练。head-only 无逐 epoch 曲线，消融只使用原 history 中实际存在的 loss 和公开指标。完成 SDK 上传后保存本地回执，重复执行跳过已有回执的相同检查点，匿名访问状态单独核验。
+
+队长的 SDK r8 已接入乙烯头和可选第二道头。平台运行 `806b7a62036fb9433c7ad0e859f7f630` 的 A 第 2 轮 `fit_ethylene_head` 被采用，其公开 Macro-F1 0.918840→0.923908，确认该方法可经平台动作执行。该轮父文件与本节固定父文件不同，不能把两组数值当作同父复测。平台最终 A 隐藏 Macro-F1 0.841640、Accuracy 0.850184，最终采用第 10 轮候选；该记录为试运行。页面未显示镜像标签，第二道头在该运行中的具体采用情况尚未核实。
+
+### SwanLab 补传验收
+
+以下四条在 2026-11-18 完成补传，真实训练日期为主候选及两个消融 11 月 17 日、追加第二道头 11 月 18 日。四条上传进程退出码均为 0，均能通过无 Authorization、无 Cookie 的官方公开查询接口读取，状态均为 **FINISHED**，配置中的候选 SHA 与本地保存模型一致，公开候选 Accuracy/Macro-F1、父 Macro-F1 与重载复测一致。浏览器窗口核验持续超时，因此采用匿名 HTTP 接口复核；网页渲染未单独验收。
+
+| 实验 | 直接父 Macro-F1 | 保存候选 Macro-F1 | 本地采用结论 | 公开记录 |
+|---|---:|---:|---|---|
+| 保守乙烯头，仅拟合头 | 0.923898 | 0.929653 | +0.005755，达本轮数值目标 | [主候选](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/rne389ls) |
+| 仅 MLP 1 epoch | 0.923898 | 0.917279 | 退化，保留父模型 | [消融](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/fwnjh66g) |
+| 乙烯头 + MLP 1 epoch | 0.923898 | 0.923035 | 退化，保留父模型 | [消融](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/amwrk9mj) |
+| 追加传感器内部头 | 0.929653 | 0.932577 | +0.002924，未达单步采用目标 | [追加研究](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/jeneyndr) |
+
+FINISHED 表示上传记录完成。主候选的数值目标、SDK 本轮采用、正式评测结果各按对应证据记录。旧 run、原检查点和原训练报告保留。补传 SDK 安装在成员 A 的忽略目录 `runs/record-deps`，通过显式 PYTHONPATH 使用，未增加正式训练或容器依赖。

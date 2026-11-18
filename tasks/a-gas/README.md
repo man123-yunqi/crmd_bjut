@@ -1,8 +1,8 @@
 # 成员 2 A 气体识别交付
 
-分支 `feat/a-gas`，修改范围仅 `tasks/a-gas/`。2026-11-16 已完成本地实验与接口实现。以下均为公开验证成绩，不是平台正式成绩。
+分支 `feat/a-gas`，修改范围为 `tasks/a-gas/`。交付状态更新于 2026-11-18。下方历史台账保留原实验口径，最终任务书验收与平台试运行单独注明。
 
-**按主指标 Macro-F1 的当前公开验证最佳为 0.928085；乙醛 F1 0.968610（108/109 条识别正确），Accuracy 0.964630。**直接从官方检查点拟合校正头即可复现；[公开 SwanLab 记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/vlfechku)。长程续训候选的乙醛 F1 和 Accuracy 更高，完整对比见[第三轮乙醛分析](analysis/acetaldehyde-v3.md)。隐藏测试表现未知。
+**最终任务书主候选为保守乙醇/乙烯校正头。** 从队长指定父文件 `ea8dd692…0b67a5` 出发，保存模型重载后的公开 Macro-F1 为 **0.923898→0.929653**，绝对增量 **0.005755**，达到本轮 +0.005 目标。后续可选传感器内部校正头为 **0.929653→0.932577**，Accuracy **0.975884→0.979100**；该追加步骤单独增量 **0.002924**，未达到逐轮 +0.005，默认关闭并保留前一步候选。完整父文件摘要、逐类结果和复现见 [主候选](analysis/final-improvement.md) 与 [追加研究](analysis/within-sensor-improvement.md)。早期官方检查点 + 乙醛头的 0.928085 为历史对照，[公开记录](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/vlfechku)。
 
 ## 环境与复现
 
@@ -98,7 +98,7 @@ seed=42、batch_size=128，Adam，128→32 tanh→6 softmax。仅训练集参与
 
 ## 待补与限制
 
-`experiments/upload_swanlab.py` 核对数据和检查点摘要，再将已完成实验的逐 epoch 历史上传。前两轮 11 条本地记录与第三轮 3 条记录均已上传到团队项目。基线首次上传时 URL 接口调用出错，产生一条同名失败记录；上表引用重新上传且状态为“完成”的记录。第三轮 Harness 入口记录首次上传时使用了旧日期命名，另有一条相同结果的重复记录；第三轮分析引用日期正确的记录。重跑上传脚本会产生新记录，按需用 `--only` 指定单条。当前未用试运行配额、未做平台评测。PyTRiO 驱动、最终镜像和全队闭环整合属于队长范围。
+`experiments/upload_swanlab.py` 核对数据和检查点摘要，再将已完成实验的逐 epoch 历史上传。前两轮 11 条本地记录与第三轮 3 条记录均已上传到团队项目。基线首次上传时 URL 接口调用出错，产生一条同名失败记录；上表引用重新上传且状态为“完成”的记录。第三轮 Harness 入口记录首次上传时使用了旧日期命名，另有一条相同结果的重复记录；第三轮分析引用日期正确的记录。该历史脚本重跑会产生新记录，按需用 `--only` 指定单条。最终候选与消融使用 `experiments/upload_final_swanlab.py`，完成后将本地回执留在对应 runs 目录以防重复补传。PyTRiO 驱动、最终镜像和全队闭环整合由队长负责。
 
 ## 第二轮乙醛优化更新
 
@@ -118,8 +118,24 @@ seed=42、batch_size=128，Adam，128→32 tanh→6 softmax。仅训练集参与
 
 ## Issue #4：乙醇与乙烯候选
 
-此前无条件校正的 1 epoch 版本是历史探索对照，见[旧实验](analysis/ethylene-head-issue4.md)。最终任务书要求下的候选采用默认关闭的 `--ethylene-head --head-only`（适配器配置键 `ethylene_head=true, head_only=true`）：只用授权训练批次拟合相对响应头，并从训练侧五折确定置信边界；原预测最高类别须为乙醇或乙烯才介入。证据不足时拒绝只训练头请求；普通续训跳过新头拟合。队长提供的实际父检查点 SHA256 `ea8dd692…0b67a5` 已在本地复测，公开验证 Macro-F1 **0.923898→0.929653**，绝对提升 **0.005755**，支持数足够的类别均未退化；两次独立重跑摘要一致。此结果仍需队长完成 SDK 接入与公共验收，SwanLab 本轮记录待补。[最终任务书实验、消融和限制](analysis/final-improvement.md)。
+此前无条件校正的 1 epoch 版本是历史探索对照，见[旧实验](analysis/ethylene-head-issue4.md)。最终任务书要求下的候选采用默认关闭的 `--ethylene-head --head-only`（适配器配置键 `ethylene_head=true, head_only=true`）：只用授权训练批次拟合相对响应头，并从训练侧五折确定置信边界；原预测最高类别须为乙醇或乙烯才介入。证据不足时拒绝只训练头请求；普通续训跳过新头拟合。队长提供的实际父检查点 SHA256 `ea8dd692…0b67a5` 已在本地复测，公开验证 Macro-F1 **0.923898→0.929653**，绝对提升 **0.005755**，支持数足够的类别均未退化；两次独立重跑摘要一致。SDK 已接入乙烯头动作，平台试运行中的同类动作已采用；试运行使用的父模型与本节父文件不同。SwanLab 补传状态与完整实验见 [最终任务书实验、消融和限制](analysis/final-improvement.md)。
 
 ## 2026-11-18：第二道相对响应头
 
-在上述实际父文件的已保存候选 `c28f58da…25b29a` 之上，新增默认关闭的 `--within-sensor-head --head-only`。它只用 A 授权训练数据拟合，不更新 MLP 和已有两个头。独立重载保存模型后，公开验证 Accuracy **0.975884→0.979100**、Macro-F1 **0.929653→0.932577**；六类 F1 均未下降。原权重和代码快照保留在 Git 忽略目录，可回退。隐藏测试和平台正式验收尚未完成，SwanLab 新记录待补。[方法、逐类结果、复现与回退](analysis/within-sensor-improvement.md)。
+在上述实际父文件的已保存候选 `c28f58da…25b29a` 之上，新增默认关闭的 `--within-sensor-head --head-only`。它只用 A 授权训练数据拟合，不更新 MLP 和已有两个头。独立重载保存模型后，公开验证 Accuracy **0.975884→0.979100**、Macro-F1 **0.929653→0.932577**；六类 F1 均未下降。单步增量低于 +0.005，按现有逐轮门槛保留父模型。原权重和代码快照保留在 Git 忽略目录，可回退。SwanLab 状态见 [方法、逐类结果、复现与回退](analysis/within-sensor-improvement.md)。
+
+## 2026-11-18 平台试运行回读与最终验收
+
+队长授权只读核对的 [运行页](https://rsi-index.115.zone/#runs) 中，12:57:05 试运行的运行 ID 为 `806b7a62036fb9433c7ad0e859f7f630`。A 完成 10/10 轮，最终采用第 10 轮候选。第 1 轮公开 Macro-F1 为 0.918840，第 2 轮 `fit_ethylene_head` 后为 0.923908，且被采用；第 8、10 轮也采用新候选。最终选中模型的第 10 轮公开 Macro-F1 为 0.952065，隐藏 Accuracy 0.850184、Macro-F1 0.841640。该运行属于试运行，不计正式成绩。平台父模型由宿主逐轮指定，上述结果与本地 `ea8dd692…` 路径分开记录。页面未显示镜像标签，也未核实第二道头在该运行中的具体采用情况。
+
+| 交付项 | 状态与证据 |
+|---|---|
+| 指定父模型主机制与消融 | 主候选 +0.005755 达标；仅 MLP、头加 MLP 两个退化消融均保留 |
+| 追加第二道头 | 可复现的研究结果，逐轮 +0.005 目标未达标，保留父模型 |
+| 摘要、独立输出与回退 | 父文件不变；两次独立重跑一致；保存重载与 adapter 回退通过 |
+| SDK 与平台动作 | 第一乙烯头已在平台试运行中被采用；具体父文件与本地研究不同 |
+| 公开记录 | 主候选、两个消融和第二道头均补传完成，匿名接口核验 FINISHED、配置与关键指标一致；浏览器渲染核验超时 |
+
+补传前可从仓库根目录执行 `python3 -B tasks/a-gas/experiments/upload_final_swanlab.py --commit ffbaf8495331b473bb07bdb4d3a1d4a55ac01f78 --dry-run`。该命令重新加载保存模型并核对数据及模型摘要。实际补传去掉 `--dry-run`，可用 `--only candidate|plain|head_epoch|within` 选择单条。原始运行时间与源码摘要写入记录，补传时间不冒充训练时间。
+
+本轮公开链接为 [主候选](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/rne389ls)、[仅 MLP 消融](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/fwnjh66g)、[头加 MLP 消融](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/amwrk9mj)、[第二道头研究](https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/jeneyndr)。四条均为历史真实实验补传，新增模型调用数为 0。2026-11-18 重跑 A 测试共 23/23，适配器检查通过。
