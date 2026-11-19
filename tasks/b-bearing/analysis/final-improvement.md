@@ -57,9 +57,12 @@
 
 ## SwanLab
 
-- p10 基线：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/rqv7mive>
-- p30 log1p：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/j8hslv35>
+- p10 基线复现：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/rqv7mive>
+- p30 log1p 目标变换：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/j8hslv35>
 - p30 非对称损失：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/42w829r7>
+- p10 父模型验收（608.66）：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/9tuf7lll>
+- p50 候选（固定5epoch 599.53）：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/lvjgj5q5>
+- p30 消融 units_aux（反例）：<https://swanlab.cn/@crmd_bjut/industrial-self-evolution/runs/pf3qt5yp>
 
 ## 推荐方案与待接入参数
 
