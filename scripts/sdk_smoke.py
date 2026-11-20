@@ -56,13 +56,18 @@ def validate_training_progress(dataset, training, parent_path, candidate_path):
         if final <= initial:
             raise RuntimeError("训练步数没有增加")
         return
-    heads = {name: configuration.get(name, {}) for name in ("ethylene_head", "within_sensor_head")}
-    requested = [name for name, head in heads.items() if head.get("requested")]
-    head = heads[requested[0]] if len(requested) == 1 else {}
+    heads = {name: configuration.get(name, {}) for name in (
+        "ethylene_head", "within_sensor_head", "sensor_gain_head", "six_class_head", "pair_head",
+    )}
+    requested = {name for name, head in heads.items() if head.get("requested")}
+    fitted = {name for name in requested if heads[name].get("enabled") is True
+              and heads[name].get("action") == "fitted_from_current_train"}
+    valid_heads = ("sensor_gain_head" in fitted if "sensor_gain_head" in requested else
+                   len(fitted) == 1 and requested == fitted and "pair_head" not in requested)
     if (dataset != "A" or configuration.get("head_only") is not True
             or configuration.get("requested_epochs") != 0 or final != initial
             or training["final_epochs"] != training["initial_epochs"]
-            or head.get("enabled") is not True or head.get("action") != "fitted_from_current_train"):
+            or not valid_heads):
         raise RuntimeError("零步数候选不是已完成的 A 训练侧头拟合")
     import numpy as np
     with np.load(parent_path, allow_pickle=False) as parent, np.load(candidate_path, allow_pickle=False) as candidate:
@@ -72,11 +77,11 @@ def validate_training_progress(dataset, training, parent_path, candidate_path):
             if name != "metadata" and not np.array_equal(parent[name], candidate[name]):
                 raise RuntimeError("头拟合改变了 MLP、Adam 或归一化数值数组")
         old_meta, new_meta = (json.loads(item["metadata"].item()) for item in (parent, candidate))
-    if not new_meta.get(requested[0]):
+    if any(not new_meta.get(name) for name in fitted):
         raise RuntimeError("头拟合检查点缺少校正头")
-    if requested[0] == "within_sensor_head" and not new_meta.get("ethylene_head"):
+    if "within_sensor_head" in fitted and not new_meta.get("ethylene_head"):
         raise RuntimeError("第二道头缺少其依赖的原乙烯头")
-    allowed_changes = {requested[0], "learning_rate"}
+    allowed_changes = fitted | {"learning_rate"}
     if ({k: v for k, v in old_meta.items() if k not in allowed_changes}
             != {k: v for k, v in new_meta.items() if k not in allowed_changes}
             or new_meta["steps"] != final or new_meta["epochs"] != training["final_epochs"]):
@@ -367,7 +372,9 @@ def main():
     parser.add_argument("--full-data", action="store_true")
     parser.add_argument("--image")
     parser.add_argument("--action", choices=("keep", "retrain", "retrain_lower_lr", "retrain_more_epochs",
-                                             "fit_ethylene_head", "short_finetune", "condition_finetune"),
+                                             "fit_ethylene_head", "fit_within_sensor_head", "fit_sensor_gain_head",
+                                             "fit_six_class_head",
+                                             "short_finetune", "weighted_short_finetune", "spectral_finetune", "condition_finetune"),
                         default="retrain")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()

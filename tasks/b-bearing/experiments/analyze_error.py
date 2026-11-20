@@ -5,7 +5,6 @@
 """
 import json
 import sys
-from pathlib import Path
 import numpy as np
 from baselines.model import Model
 from baselines.data import read_dataset
@@ -17,8 +16,6 @@ def main():
     data = read_dataset(val_path, "regression", [])
     x, y = data["x"], data["y"]
     pred = model.predict(x)
-    if model.meta.get("target_transform") == "log1p":
-        pred = np.expm1(pred)
     err = pred - y  # >0 高估，<0 低估
 
     rows = [json.loads(l) for l in open(val_path, encoding="utf-8") if l.strip()]

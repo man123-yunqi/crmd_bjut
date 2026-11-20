@@ -177,6 +177,33 @@ class CPUBaselineTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'must use minutes'):
                     train_run('B',train,val,root/'wrong-unit',resume=root/'wrong-unit.npz',epochs=1)
 
+    def test_b_rul_weighting_uses_training_tertiles_and_preserves_resume(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            train, validation = self.files(root)
+            rows = [json.loads(line) for line in validation.read_text().splitlines()]
+            for row in rows:
+                row["answer"] += 100
+            validation.write_text("\n".join(json.dumps(row) for row in rows))
+            parent = root / "parent" / "checkpoint.npz"
+            initial = train_run("B", train, validation, parent.parent, epochs=1)
+            weighted_dir = root / "weighted"
+            weighted = train_run("B", train, validation, weighted_dir, resume=parent, epochs=1,
+                                 rul_bucket_weights=(1.25, .75, 1.5))
+            plain = train_run("B", train, validation, root / "plain", resume=parent, epochs=1)
+            self.assertEqual(weighted["parent_checkpoint_sha256"], initial["checkpoint_sha256"])
+            self.assertEqual(weighted["initial_steps"], initial["final_steps"])
+            self.assertEqual(weighted["final_steps"], plain["final_steps"])
+            model = Model.load(weighted_dir / "checkpoint.npz")
+            weighting = weighted["configuration"]["rul_weighting"]
+            self.assertEqual(model.meta["rul_weighting"], weighting)
+            np.testing.assert_allclose(weighting["training_tertiles"], [22 / 3, 44 / 3])
+            self.assertEqual(weighting["training_rows_by_bucket"], [4, 4, 4])
+            self.assertAlmostEqual(np.mean(weighting["normalized_low_mid_high"]), 1.0)
+            self.assertGreaterEqual(predict(model, {"x": 1, "y": 1})["outputs"]["value"], 0.0)
+            plain_model = Model.load(root / "plain" / "checkpoint.npz")
+            self.assertFalse(np.array_equal(model.params["w2"], plain_model.params["w2"]))
+
     @unittest.skipUnless(_HAVE_PACKAGE_TOOL, _PACKAGE_TOOL_SKIP)
     def test_b_package_delivers_numeric_rul_code_and_weights_without_hidden_data(self):
         from scripts.package_baselines import package

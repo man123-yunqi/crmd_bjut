@@ -14,6 +14,11 @@ for _name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ[_name] = str(_THREADS)
 import numpy as np
 
+try:
+    from .spectral_residual import apply_spectral_residual, fit_spectral_residual, validate_schema, validate_spectral_residual
+except ImportError:
+    from spectral_residual import apply_spectral_residual, fit_spectral_residual, validate_schema, validate_spectral_residual
+
 PARAMETERS = ("w1", "b1", "w2", "b2")
 FORMAT = "contest.cpu-mlp.v1"
 MAX_CHECKPOINT_BYTES = 16 * 1024 * 1024
@@ -74,6 +79,12 @@ class Model:
             raise ValueError("invalid optimizer/scaler state")
         if m.get("target_transform", "identity") not in TARGET_TRANSFORMS:
             raise ValueError("invalid target_transform")
+        if "spectral_residual" in m:
+            if (m.get("profile") != "B" or m["task"] != "regression" or m.get("target_unit") != "minutes"
+                    or m.get("target_transform") != "log1p"):
+                raise ValueError("spectral residual requires a log1p B RUL checkpoint in minutes")
+            validate_schema(m["paths"])
+            validate_spectral_residual(m["spectral_residual"])
         input_size, hidden = len(m["paths"]), m["hidden"]
         output = len(classes) if m["task"] == "classification" else 1
         shapes = {"w1": (input_size, hidden), "b1": (hidden,), "w2": (hidden, output), "b2": (output,)}
@@ -99,12 +110,17 @@ class Model:
         hidden = np.tanh(x @ self.params["w1"] + self.params["b1"])
         return hidden, hidden @ self.params["w2"] + self.params["b2"]
 
-    def fit(self, x, y, epochs, *, weight_decay=0.0, asym=1.0, units_aux=0.0):
+    def fit(self, x, y, epochs, *, weight_decay=0.0, asym=1.0, units_aux=0.0, sample_weights=None):
         if type(epochs) is not int or not 1 <= epochs <= 10000:
             raise ValueError("epochs must be between 1 and 10000")
         x = self.normalized(x)
         if y.shape != (len(x),) or not len(x):
             raise ValueError("target shape mismatch")
+        if sample_weights is not None:
+            sample_weights = np.asarray(sample_weights, dtype=float)
+            if (self.meta["task"] != "regression" or sample_weights.shape != y.shape
+                    or not np.all(np.isfinite(sample_weights) & (sample_weights > 0))):
+                raise ValueError("sample weights require one finite positive weight per regression target")
         if self.meta["task"] == "regression":
             y_raw = y
             if self.meta.get("target_transform") == "log1p":
@@ -134,19 +150,17 @@ class Model:
                     delta /= len(indices)
                 else:
                     error = logits[:, 0] - expected
-                    if asym == 1.0:
-                        loss_sum += float(np.sum(error ** 2))
-                        delta = (2 * error / len(indices))[:, None]
-                    else:
-                        weights = np.where(error > 0.0, asym, 1.0)
-                        loss_sum += float(np.sum(weights * error ** 2))
-                        delta = (2.0 * weights * error / len(indices))[:, None]
+                    weights = sample_weights[indices] if sample_weights is not None else 1.0
+                    penalty = weights if asym == 1.0 else weights * np.where(error > 0.0, asym, 1.0)
+                    loss_sum += float(np.sum(penalty * error ** 2))
+                    delta = (2.0 * penalty * error / len(indices))[:, None]
                     if units_aux > 0.0 and self.meta.get("target_transform") == "log1p":
                         z = logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"]
                         pred_minutes = np.expm1(z)
                         e_minutes = pred_minutes - y_raw[indices]
-                        loss_sum += float(np.sum(units_aux * e_minutes ** 2))
-                        delta[:, 0] += 2.0 * units_aux * e_minutes * (pred_minutes + 1.0) * self.meta["target_scale"] / len(indices)
+                        strength = units_aux * weights
+                        loss_sum += float(np.sum(strength * e_minutes ** 2))
+                        delta[:, 0] += 2.0 * strength * e_minutes * (pred_minutes + 1.0) * self.meta["target_scale"] / len(indices)
                 gradients = {"w2": hidden.T @ delta, "b2": delta.sum(axis=0)}
                 hidden_delta = (delta @ self.params["w2"].T) * (1 - hidden ** 2)
                 gradients.update(w1=batch.T @ hidden_delta, b1=hidden_delta.sum(axis=0))
@@ -171,7 +185,7 @@ class Model:
         self.validate()
         return epoch_losses
 
-    def predict(self, x):
+    def _predict_mlp(self, x):
         _, logits = self.forward(self.normalized(x))
         if self.meta["task"] == "classification":
             logits -= logits.max(axis=1, keepdims=True)
@@ -181,6 +195,16 @@ class Model:
         if self.meta.get("target_transform") == "log1p":
             raw = np.expm1(raw)
         return np.maximum(0, raw)
+
+    def predict(self, x):
+        predicted = self._predict_mlp(x)
+        if "spectral_residual" in self.meta:
+            predicted = apply_spectral_residual(self.meta["spectral_residual"], x, predicted)
+        return predicted
+
+    def fit_spectral_residual(self, x, y):
+        self.meta["spectral_residual"] = fit_spectral_residual(x, y, self._predict_mlp(x))
+        self.validate()
 
     def set_target_transform(self, transform, y):
         """切换目标变换：重初始化输出层，并基于 y 重算目标缩放统计量。"""
@@ -203,6 +227,7 @@ class Model:
         self.meta["target_mean"] = float(ty.mean())
         self.meta["target_scale"] = max(float(ty.std()), 1.0)
         self.meta["target_transform"] = transform
+        self.meta.pop("spectral_residual", None)
         self.meta["migration"] = f"target_transform {old}->{transform}: output layer reinit, Adam reset, target stats recomputed"
         self.validate()
 

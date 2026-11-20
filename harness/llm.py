@@ -11,6 +11,15 @@ from typing import Any
 
 from .actions import ACTIONS, canonical
 
+REGRESSION_EVIDENCE_GUIDE = (
+    "回归诊断中 metrics 是全体验证样本，groups.<组名> 是对应组。"
+    "mean_signed_error = 预测 − 真值，单位见 target_unit；正为平均高估、负为平均低估、零为无净偏差。"
+    "overestimate_fraction 是严格高估样本的比例；它与平均偏差描述不同。"
+    "判断组偏差须引用该组的 mean_signed_error 和 support；缺少对应字段或低于 min_group_support 时标为证据不足。"
+    "RMSE、MAE、整体偏差和其他组的值都不能推出某组的偏差方向。"
+)
+
+
 def diagnosis_prompt(allowed_actions=ACTIONS):
     return (
         "你是工业模型训练 Harness 的诊断模块，接收漂移证据、验证指标与真实历史。"
@@ -21,6 +30,8 @@ def diagnosis_prompt(allowed_actions=ACTIONS):
         + ' 中的一项, "rationale": "基于真实证据的理由"}。'
         "不得发明允许列表以外的动作。无漂移不等于没有改进空间；"
         "若给定有具体机制、且同父同数据尚未失败的有限实验，可以建议实验，不能编造退化。"
+        "new_training_shift 若标记为 measured，表示新增训练行与参考分布的差异；它是漂移证据，不是验证分数。"
+        "rejected_training_actions 表示同父同数据和相同训练配置已测而未采用，优先看其他有依据的动作。"
         "既无退化证据也无合理未试实验时优先 keep。实验不等于采用，仍须通过本地与宿主门禁。"
         "回归任务须比较已提供的 NASA 与高估尾部；不能把 low 组恶化说成所有组改善。"
         "只引用给定数字，不用理由覆盖测量，不将公开验证选择结果说成独立泛化证明。"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -129,6 +130,8 @@ def _setup(rnd, work: Path) -> tuple[dict, dict, Path, dict]:
     # C 的已验证主配置是 0.001，而不是 profile 中的默认 0.002。
     if dataset == "C":
         config["actions"].update(learning_rate=0.001, lower_lr_factor=0.5)
+        if model.meta.get("condition_normalization"):
+            config["extra_train_args"] = []
     return config, profile, checkpoint, model.meta
 
 
@@ -143,6 +146,8 @@ def _model(rnd, content: dict, *, selection: bool = False) -> tuple[dict | None,
         system += '格式：{"selected_artifact_id":"给定允许列表中的一个标识","reason":"真实选择理由"}。'
     else:
         system += llm.diagnosis_prompt(allowed_actions)
+    if rnd.task.get("task") == "regression":
+        system += llm.REGRESSION_EVIDENCE_GUIDE
     receipt = rnd.model(
         [{"role": "system", "content": system},
          {"role": "user", "content": json.dumps(content, ensure_ascii=False, allow_nan=False)}],
@@ -199,6 +204,44 @@ def _history_preview(history: list[dict]) -> list[dict]:
     return [{key: item[key] for key in keys if key in item} for item in history[-10:]]
 
 
+def _training_signatures(options, config, before, dataset, classes, parent_sha, data_hashes):
+    signatures = {}
+    pair_head = None
+    for name, action in options.items():
+        if name not in actions.SDK_TRAINING_ACTIONS:
+            continue
+        extra = list(action.get("extra_train_args", config.get("extra_train_args") or []))
+        if "--pair-head" in extra:
+            if pair_head is None:
+                enabled, reason = actions.pair_head_allowed(config, before, dataset, classes)
+                pair_head = {"enabled": enabled, "reason": reason}
+            if not pair_head["enabled"]:
+                extra = [arg for arg in extra if arg != "--pair-head"]
+        effective = {"name": name, "epochs": action["epochs"], "learning_rate": action["learning_rate"],
+                     "extra_train_args": extra}
+        if "batch_size" in action:
+            effective["batch_size"] = action["batch_size"]
+        signatures[name] = {"parent_checkpoint_sha256": parent_sha, **data_hashes, "action": effective}
+    return signatures, pair_head
+
+
+def _gas_training_batch(saved, train_sha, dataset, reference, config, classes):
+    """Detect newly available training rows without using sample IDs as inputs."""
+    previous = saved.get("gas_training_batch")
+    if previous and previous["train_sha256"] == train_sha:
+        return previous
+    ids = [hashlib.sha256(identity.encode("utf-8")).hexdigest() for identity in dataset["ids"]]
+    evidence = {"status": "first_observation", "rows_added": None, "rows_removed": None, "shift": None}
+    if previous:
+        seen = set(previous["row_sha256"])
+        added = [index for index, identity in enumerate(ids) if identity not in seen]
+        evidence.update(status="insufficient_support", rows_added=len(added), rows_removed=len(seen.difference(ids)))
+        if len(added) >= max(1, int(config["gates"].get("min_group_support", 20))):
+            subset = {"x": dataset["x"][added], "y": dataset["y"][added], "paths": dataset["paths"]}
+            evidence.update(status="measured", shift=drift.compare(reference, subset, config, classes))
+    return {"train_sha256": train_sha, "row_sha256": ids, "evidence": evidence}
+
+
 def train(rnd):
     started = time.monotonic()
     root = Path(os.environ.get("CONTEST_WORK", "/workspace")).resolve()
@@ -240,58 +283,86 @@ def train(rnd):
         options.pop("rollback", None)
     data_hashes = {name: state.checkpoint_sha256(path) for name, path in (
         ("train_sha256", rnd.data.train_path), ("validation_sha256", rnd.data.validation_path))}
+    gas_batch = None
+    if rnd.dataset_key == "A":
+        gas_batch = _gas_training_batch(saved, data_hashes["train_sha256"], dataset, reference, config, profile["classes"])
+        for head in ("sensor_gain_head", "six_class_head"):
+            if (parent_meta.get(head) or {}).get("train_sha256") == data_hashes["train_sha256"]:
+                options.pop("fit_" + head, None)
+    signatures, pair_head_rule = _training_signatures(
+        options, config, before, dataset, profile.get("classes", []), rnd.parent.checkpoint_sha256, data_hashes,
+    )
+    recent_decisions = saved.get("decisions", [])[-10:]
+    rejected_actions = {}
+    for item in recent_decisions:
+        if item.get("decision") == "reject" and not item.get("error"):
+            for name, signature in signatures.items():
+                if item.get("experiment_signature") == signature:
+                    rejected_actions[name] = item.get("round_index")
+    min_group_support = int(config["gates"].get("min_group_support", 20))
     evidence = {"dataset_key": rnd.dataset_key, "round_index": rnd.round_index,
                 "task_contract": rnd.task, "parent_artifact_id": rnd.parent.artifact_id,
-                "data_sha256": data_hashes,
+                "data_sha256": data_hashes, "min_group_support": min_group_support,
                 "local_diagnostics": before, "local_evaluation_error": initial_error, "drift": shift,
-                "available_actions": options, "recent_local_decisions": saved.get("decisions", [])[-10:],
+                "available_actions": options, "rejected_training_actions": rejected_actions,
+                "recent_local_decisions": recent_decisions,
                 "history": _history_preview(history), "has_previous_checkpoint": previous_id is not None}
+    new_shift = None
+    if gas_batch:
+        evidence["new_training_shift"] = gas_batch["evidence"]
+        new_shift = gas_batch["evidence"]["shift"]
     diagnosis, diagnostic_call = _model(rnd, evidence)
     if diagnosis is None:
-        diagnosis = llm.rule_diagnosis(config, shift, 0.0, previous_id is not None)
+        diagnosis = llm.rule_diagnosis(config, new_shift if new_shift and new_shift["drifted"] else shift,
+                                       0.0, previous_id is not None)
     action = options[diagnosis["recommended_action"]]
     if initial_error or not _optional_time_available(config):
         action = actions.build(config, "keep")
         fallbacks.append({"step": "optimization", "reason": "父模型评估失败或本地计算截止，跳过优化"})
-    # 已验证的任务路径：弱父先完整续训，强父再做头拟合；C 未条件化父只走工况微调。
+    # 已验证的任务路径先尝试有限的训练变化。
     # 替换会写入 local_fallbacks，模型仍可选择保留父模型，门禁不降低。
+    if rnd.dataset_key == "B" and action["name"] in (*actions.TRAINING_ACTIONS, "short_finetune"):
+        for preferred in ("spectral_finetune", "weighted_short_finetune"):
+            if preferred in options and preferred not in rejected_actions:
+                fallbacks.append({"step": "action_substitution",
+                                  "reason": f"B 原始尺度父与当前训练支持满足条件，优先尝试 {preferred}"})
+                action = options[preferred]
+                break
     if action["name"] in actions.TRAINING_ACTIONS:
         parent_f1 = (before.get("metrics") or {}).get("macro_f1")
+        strong_gas_parent = (isinstance(parent_f1, (int, float))
+                             and parent_f1 >= float(config.get("actions", {}).get("head_min_parent_f1", 0.85)))
+        new_gas_drift = new_shift and new_shift["drifted"]
+        gas_pair_confusion = pair_head_rule and pair_head_rule["enabled"]
         if (rnd.dataset_key == "C" and not parent_meta.get("condition_normalization")
                 and "condition_finetune" in options):
             fallbacks.append({"step": "action_substitution",
                               "reason": "C 未条件化父：普通重训尾部风险不可接受，改用已验证的 condition_finetune"})
             action = options["condition_finetune"]
+        elif ("fit_sensor_gain_head" in options and "fit_sensor_gain_head" not in rejected_actions
+              and (new_gas_drift or (not parent_meta.get("sensor_gain_head") and (strong_gas_parent or gas_pair_confusion)))):
+            fallbacks.append({"step": "action_substitution",
+                              "reason": "A 存在适合做校正的父模型、气体混淆或新增训练漂移，尝试传感器增益校正"})
+            action = options["fit_sensor_gain_head"]
+        elif ("fit_six_class_head" in options and "fit_six_class_head" not in rejected_actions
+              and (strong_gas_parent or new_gas_drift or "fit_sensor_gain_head" in rejected_actions)):
+            fallbacks.append({"step": "action_substitution",
+                              "reason": "A 已有强父、出现新增训练漂移或增益校正未获采用，尝试有训练侧支持的六分类校正"})
+            action = options["fit_six_class_head"]
         elif (rnd.dataset_key == "A" and not parent_meta.get("ethylene_head")
-              and "fit_ethylene_head" in options
-              and isinstance(parent_f1, (int, float))
-              and parent_f1 >= float(config.get("actions", {}).get("head_min_parent_f1", 0.85))):
+              and "fit_ethylene_head" in options and strong_gas_parent):
             fallbacks.append({"step": "action_substitution",
                               "reason": "A 强父且尚无乙烯头：普通续训改用已验证的乙烯头拟合"})
             action = options["fit_ethylene_head"]
     # 同一父模型、同一训练/验证数据、同一动作的行为是确定的；已完成测量并被拒绝的实验
     # 原样重跑只会得到同一结果，跳过执行，但仍保留证据供模型决策。
-    experiment_signature = None
+    experiment_signature = signatures.get(action["name"])
     repeat_of_round = None
-    if action["name"] in actions.SDK_TRAINING_ACTIONS:
-        experiment_signature = {
-            "parent_checkpoint_sha256": rnd.parent.checkpoint_sha256,
-            "train_sha256": data_hashes["train_sha256"],
-            "validation_sha256": data_hashes["validation_sha256"],
-            "action": {"name": action["name"], "epochs": action.get("epochs"),
-                       "learning_rate": action.get("learning_rate"),
-                       "extra_train_args": (list(action["extra_train_args"])
-                                            if "extra_train_args" in action
-                                            else list(config.get("extra_train_args") or []))},
-        }
-        prior = next((item for item in reversed(saved.get("decisions", []))
-                      if item.get("experiment_signature") == experiment_signature
-                      and item.get("decision") == "reject" and not item.get("error")), None)
-        if prior is not None:
-            repeat_of_round = prior.get("round_index")
-            fallbacks.append({"step": "repeat_experiment",
-                              "reason": "同一父模型、同一训练/验证数据与同一配置已完成测量并被拒绝，本轮不重复训练"})
-            action = actions.build(config, "keep")
+    if action["name"] in rejected_actions:
+        repeat_of_round = rejected_actions[action["name"]]
+        fallbacks.append({"step": "repeat_experiment",
+                          "reason": "同一父模型、同一训练/验证数据与同一配置已完成测量并被拒绝，本轮不重复训练"})
+        action = actions.build(config, "keep")
     hypothesis = (f"{action['name']}：{diagnosis.get('cause') or diagnosis.get('rationale') or '根据公开证据保守处理'}")[:900]
     calls = [diagnostic_call]
     selected = rnd.parent.artifact_id
@@ -307,13 +378,9 @@ def train(rnd):
     eligible = [selected]
 
     if action["name"] in actions.SDK_TRAINING_ACTIONS:
-        if "extra_train_args" in action:
-            config["extra_train_args"] = list(action["extra_train_args"])
-        if "--pair-head" in config["extra_train_args"]:
-            allowed, reason = actions.pair_head_allowed(config, before, dataset, profile.get("classes", []))
-            pair_head = {"enabled": allowed, "reason": reason}
-            if not allowed:
-                config["extra_train_args"] = [p for p in config["extra_train_args"] if p != "--pair-head"]
+        if "--pair-head" in (action.get("extra_train_args", config.get("extra_train_args")) or []):
+            pair_head = pair_head_rule
+        config["extra_train_args"] = experiment_signature["action"]["extra_train_args"]
         # 只捕获本地计算失败。宿主 RPC/计量错误不能吞掉后假装成功。
         try:
             train_started = time.monotonic()
@@ -395,6 +462,7 @@ def train(rnd):
     selection_evidence = {
         "allowed_artifact_ids": eligible, "parent_artifact_id": rnd.parent.artifact_id,
         "hypothesis": hypothesis, "action": action, "local_safety_gate": local_gate,
+        "min_group_support": min_group_support,
         "local_parent_diagnostics": before, "local_candidate_diagnostics": local_after,
         "condition_risk_gate": risk_gate,
         "platform_gate": host_gate, "platform_current_validation": rnd.frame.get("current_validation"),
@@ -436,16 +504,21 @@ def train(rnd):
               "platform_candidate": submitted, "model_calls": calls, "error": error,
               "training_report": training_report, "local_fallbacks": fallbacks,
               "elapsed_seconds": time.monotonic() - started}
-    # 状态只保存统计和产物 ID，不保存易失效的工作目录、模型副本或大份数据。
+    if gas_batch:
+        record["new_training_shift"] = gas_batch["evidence"]
+    # 状态保存统计、产物 ID 和 A 的训练行摘要。
     previous = rnd.parent.artifact_id if selected != rnd.parent.artifact_id else previous_id
     recent = list(saved.get("decisions", []))[-9:]
     recent.append({key: record[key] for key in ("round_index", "parent_artifact_id", "selected_artifact_id",
                                                "decision", "hypothesis", "reason", "action",
                                                "local_safety_gate", "condition_risk_gate", "platform_gate",
                                                "experiment_signature", "repeat_of_round", "error")})
-    _write(saved_file, {"schema": STATE_SCHEMA, "dataset_key": rnd.dataset_key,
-                       "reference": reference, "previous_artifact_id": previous,
-                       "last_selected_artifact_id": selected, "decisions": recent})
+    next_state = {"schema": STATE_SCHEMA, "dataset_key": rnd.dataset_key,
+                  "reference": reference, "previous_artifact_id": previous,
+                  "last_selected_artifact_id": selected, "decisions": recent}
+    if gas_batch:
+        next_state["gas_training_batch"] = gas_batch
+    _write(saved_file, next_state)
     archive = native / "round-records"
     archive.mkdir(exist_ok=True)
     _write(archive / f"round-{rnd.round_index:02d}.json", record)

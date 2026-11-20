@@ -5,6 +5,8 @@ Added B RUL options (all optional; without them behaviour matches the official b
   --log1p             use log(RUL+1) target transform (inverse applied in eval/predict)
   --asym FLOAT        overestimate penalty coefficient (pred > true gets multiplied)
   --weight-decay FLOAT  L2 weight decay on w1/w2
+  --rul-bucket-weights LOW MID HIGH  reweight B training targets by training-set tertiles
+  --spectral-residual  fit a bounded correction from B training snapshots
   --save-best         also save the checkpoint at the best public-validation epoch
                       (selection bias: chosen on public validation, not an unbiased estimate)
 """
@@ -22,9 +24,11 @@ import time
 try:
     from .model import Model, checkpoint_digest, _THREADS
     from .data import read_dataset, sha256
+    from .spectral_residual import CORRECTION_FRACTION, RESIDUAL_CAP, validate_schema
 except ImportError:
     from model import Model, checkpoint_digest, _THREADS
     from data import read_dataset, sha256
+    from spectral_residual import CORRECTION_FRACTION, RESIDUAL_CAP, validate_schema
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
@@ -44,6 +48,23 @@ def _validate_weight_decay(value):
     if value < 0.0:
         raise ValueError(f"weight_decay must be non-negative, got {value}")
     return float(value)
+
+
+def _rul_weights(targets, bucket_weights):
+    ratios = np.asarray(bucket_weights, dtype=float)
+    if ratios.shape != (3,) or not np.all(np.isfinite(ratios) & (ratios >= 0.75) & (ratios <= 1.5)):
+        raise ValueError("RUL bucket weights must be three finite ratios in [0.75, 1.5]")
+    boundaries = np.quantile(targets, [1 / 3, 2 / 3])
+    buckets = np.searchsorted(boundaries, targets, side="left")
+    weights = ratios[buckets]
+    normalized = ratios / weights.mean()
+    return normalized[buckets], {
+        "target_unit": "minutes",
+        "training_tertiles": boundaries.tolist(),
+        "training_rows_by_bucket": np.bincount(buckets, minlength=3).tolist(),
+        "requested_low_mid_high": ratios.tolist(),
+        "normalized_low_mid_high": normalized.tolist(),
+    }
 
 
 def _save_checkpoint(model, path):
@@ -73,7 +94,8 @@ def metrics(model, data):
 
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
-              hidden=None, log1p=False, asym=1.0, weight_decay=0.0, save_best=False, selection_path=None, units_aux=0.0):
+              hidden=None, log1p=False, asym=1.0, weight_decay=0.0, save_best=False, selection_path=None,
+              units_aux=0.0, rul_bucket_weights=None, spectral_residual=False):
     # 参数校验在任何副作用（建目录/加载模型/迁移）之前
     asym = _validate_asym(asym)
     weight_decay = _validate_weight_decay(weight_decay)
@@ -92,6 +114,10 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     bearing_rul = config["profile"] == "B" and config["task"] == "regression"
     if bearing_rul and config.get("target_unit") != "minutes":
         raise ValueError("B RUL requires target_unit=minutes")
+    if rul_bucket_weights is not None and not bearing_rul:
+        raise ValueError("RUL bucket weights are only supported for B regression")
+    if spectral_residual and not bearing_rul:
+        raise ValueError("spectral residual is only supported for B regression")
     if config["profile"] == "B" and config["task"] == "classification":
         if label_provenance is None:
             raise ValueError("B requires explicit label provenance; do not silently derive official health labels from RUL")
@@ -102,6 +128,9 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         provenance = {"sha256": sha256(raw), "declared_status": declared["status"], "method": declared["method"]}
     classes = config.get("classes", [])
     train = read_dataset(train_path, config["task"], classes)
+    sample_weights = weighting = None
+    if rul_bucket_weights is not None:
+        sample_weights, weighting = _rul_weights(train["y"], rul_bucket_weights)
     validation = read_dataset(validation_path, config["task"], classes, train["paths"])
     selection = read_dataset(selection_path, config["task"], classes, train["paths"]) if selection_path else None
     if set(train["ids"]) & set(validation["ids"]):
@@ -161,12 +190,21 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     model.meta["asym"] = asym
     model.meta["weight_decay"] = weight_decay
     model.meta["units_aux"] = units_aux
+    model.meta.pop("rul_weighting", None)
+    if weighting is not None:
+        model.meta["rul_weighting"] = weighting
     model.validate()
     count = config["epochs"] if epochs is None else epochs
     if type(count) is not int or not 1 <= count <= 10000:
         raise ValueError("epochs must be in 1..10000")
     initial_steps, initial_epochs = model.meta["steps"], model.meta["epochs"]
     validation_before = metrics(model, validation)
+    refit_residual = spectral_residual or "spectral_residual" in model.meta
+    if refit_residual:
+        validate_schema(train["paths"])
+        if model.meta.get("target_transform") != "log1p":
+            raise ValueError("spectral residual requires log1p training")
+        model.meta.pop("spectral_residual", None)
     started = time.monotonic()
     # --save-best：临时保存验证最优 checkpoint
     best_tmp_path = None
@@ -178,11 +216,17 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         best_tmp_path = Path(best_tmp.name)
         best_tmp.close()
     records = []
-    for _ in range(count):
-        loss = model.fit(train["x"], train["y"], 1, weight_decay=weight_decay, asym=asym, units_aux=units_aux)[0]
+    for epoch in range(count):
+        loss = model.fit(train["x"], train["y"], 1, weight_decay=weight_decay, asym=asym,
+                         units_aux=units_aux, sample_weights=sample_weights)[0]
+        fitted_residual = refit_residual and (save_best or epoch == count - 1)
+        if fitted_residual:
+            model.fit_spectral_residual(train["x"], train["y"])
         val_metrics = metrics(model, validation)
         records.append({"epoch": model.meta["epochs"], "step": model.meta["steps"], "loss": loss,
                         "validation": val_metrics})
+        if refit_residual:
+            records[-1]["spectral_residual_fitted"] = fitted_residual
         if save_best:
             sel_metrics = metrics(model, selection) if selection is not None else val_metrics
             if sel_metrics["rmse"] < best_rmse:
@@ -231,11 +275,16 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                       "requested_epochs": count, "classes": model.meta["classes"],
                       "target_transform": model.meta.get("target_transform", "identity"),
                       "asym": asym, "weight_decay": weight_decay, "units_aux": units_aux},
-                  "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py")},
+                  "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py", "spectral_residual.py")},
                   "label_provenance": provenance, "created_at": datetime.now(timezone.utc).isoformat()}
         if bearing_rul:
             report.update(target_unit="minutes", target_origin="remaining_time_from_lifecycle",
                 target_definition="(last_snapshot - current_snapshot) * 1 minute; last observed snapshot has RUL 0")
+        if weighting is not None:
+            report["configuration"]["rul_weighting"] = weighting
+        if refit_residual:
+            report["configuration"]["spectral_residual"] = {"format": model.meta["spectral_residual"]["format"],
+                "source_rows": len(train["ids"]), "maximum_correction_minutes": RESIDUAL_CAP * CORRECTION_FRACTION}
         (staging / "training.json").write_text(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2) + "\n")
         with (staging / "history.jsonl").open("w") as stream:
             for record in records:
@@ -271,6 +320,9 @@ def main():
     parser.add_argument("--save-best", action="store_true", help="also save the checkpoint at the best selection epoch")
     parser.add_argument("--selection", help="training-side selection JSONL (held-out bearing) used to pick the best epoch; avoids public-validation selection bias")
     parser.add_argument("--units-aux", type=float, default=0.0, help="original-units (minutes) error auxiliary weight for log1p target mismatch")
+    parser.add_argument("--rul-bucket-weights", nargs=3, type=float, metavar=("LOW", "MID", "HIGH"),
+                        help="B only, ratios in [0.75, 1.5] for training RUL tertiles")
+    parser.add_argument("--spectral-residual", action="store_true", help="fit a capped RUL correction on B training snapshots")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
         parser.error("epochs must be in 1..10000")
@@ -280,7 +332,8 @@ def main():
         epochs=args.epochs, learning_rate=args.learning_rate, batch_size=args.batch_size, seed=args.seed,
         stage_id=args.stage_id, label_provenance=args.label_provenance,
         hidden=args.hidden, log1p=args.log1p, asym=args.asym, weight_decay=args.weight_decay,
-        save_best=args.save_best, selection_path=args.selection, units_aux=args.units_aux)
+        save_best=args.save_best, selection_path=args.selection, units_aux=args.units_aux,
+        rul_bucket_weights=args.rul_bucket_weights, spectral_residual=args.spectral_residual)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 

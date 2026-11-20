@@ -13,12 +13,16 @@ try:
     from .pair_head import fit_pair_head
     from .ethylene_head import fit_ethylene_head, InsufficientEvidence
     from .within_sensor_head import fit_within_sensor_head, InsufficientEvidence as WithinSensorInsufficientEvidence
+    from .sensor_gain_head import fit_sensor_gain_head
+    from .six_class_head import fit_six_class_head
     from .data import read_dataset, sha256
 except ImportError:
     from model import Model, checkpoint_digest, _THREADS
     from pair_head import fit_pair_head
     from ethylene_head import fit_ethylene_head, InsufficientEvidence
     from within_sensor_head import fit_within_sensor_head, InsufficientEvidence as WithinSensorInsufficientEvidence
+    from sensor_gain_head import fit_sensor_gain_head
+    from six_class_head import fit_six_class_head
     from data import read_dataset, sha256
 import numpy as np
 
@@ -53,7 +57,7 @@ def metrics(model, data):
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
               sampling=None, input_noise=None, pair_head=False, ethylene_head=False,
-              within_sensor_head=False, head_only=False):
+              within_sensor_head=False, sensor_gain_head=False, six_class_head=False, head_only=False):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -103,9 +107,13 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     if batch_size is not None:
         model.meta["batch_size"] = batch_size
     model.validate()
-    if head_only and ((bool(ethylene_head) + bool(within_sensor_head)) != 1
-                      or pair_head or epochs not in (None, 0)):
-        raise ValueError("head-only requires exactly one requested head and zero MLP epochs")
+    individual_heads = sum(map(bool, (ethylene_head, within_sensor_head, six_class_head)))
+    if six_class_head and (not head_only or not resume or config["profile"] != "A"
+                           or individual_heads != 1 or pair_head or sensor_gain_head):
+        raise ValueError("six-class fit requires an A parent and an isolated head-only fit")
+    legacy_head_only = individual_heads == 1 and not pair_head
+    if head_only and (epochs not in (None, 0) or not (legacy_head_only or sensor_gain_head)):
+        raise ValueError("head-only requires a supported head configuration and zero MLP epochs")
     count = 0 if head_only else config["epochs"] if epochs is None else epochs
     if type(count) is not int or not 0 <= count <= 10000 or (count == 0 and not head_only):
         raise ValueError("epochs must be in 1..10000")
@@ -136,7 +144,7 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
             try:
                 model.meta["ethylene_head"] = fit_ethylene_head(train["x"], train["y"], classes)
             except InsufficientEvidence:
-                if head_only:
+                if head_only and not sensor_gain_head:
                     raise
                 ethylene_action = ("retained_insufficient_evidence" if "ethylene_head" in model.meta
                                    else "skipped_insufficient_evidence")
@@ -144,7 +152,7 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                 model.validate()
                 ethylene_action = "fitted_from_current_train"
         else:
-            if head_only:
+            if head_only and not sensor_gain_head:
                 raise InsufficientEvidence("ethylene head needs at least 20 training rows per class")
             ethylene_action = ("retained_insufficient_source" if "ethylene_head" in model.meta
                                else "skipped_insufficient_source")
@@ -165,6 +173,18 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         else:
             model.validate()
             within_action = "fitted_from_current_train"
+    gain_action = "retained_without_refit" if "sensor_gain_head" in model.meta else "not_requested"
+    if sensor_gain_head:
+        if config["profile"] != "A":
+            raise ValueError("sensor-gain head is only defined for task A")
+        model.meta["sensor_gain_head"] = fit_sensor_gain_head(train["x"], train["y"], classes)
+        model.meta["sensor_gain_head"]["train_sha256"] = train["sha256"]
+        model.validate()
+        gain_action = "fitted_from_current_train"
+    if six_class_head:
+        model.meta["six_class_head"] = fit_six_class_head(train["x"], train["y"], classes, train["paths"])
+        model.meta["six_class_head"]["train_sha256"] = train["sha256"]
+        model.validate()
     records = []
     for _ in range(count):
         loss = model.fit(train["x"], train["y"], 1)[0]
@@ -212,9 +232,22 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                                              "source_counts": within_counts, "minimum_per_class": 20,
                                              "format": model.meta.get("within_sensor_head", {}).get("format"),
                                              "gate_margin": model.meta.get("within_sensor_head", {}).get("gate_margin"),
-                                             "source_fold_accuracy": model.meta.get("within_sensor_head", {}).get("source_fold_accuracy")}},
-                  "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py", "pair_head.py", "ethylene_head.py", "within_sensor_head.py")},
+                                             "source_fold_accuracy": model.meta.get("within_sensor_head", {}).get("source_fold_accuracy")},
+                      "sensor_gain_head": {"enabled": "sensor_gain_head" in model.meta,
+                                           "requested": bool(sensor_gain_head), "action": gain_action,
+                                           "format": model.meta.get("sensor_gain_head", {}).get("format"),
+                                           "source_counts": model.meta.get("sensor_gain_head", {}).get("source_counts")}},
+                  "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py", "pair_head.py", "ethylene_head.py", "within_sensor_head.py", "sensor_gain_head.py")},
                   "label_provenance": provenance, "created_at": datetime.now(timezone.utc).isoformat()}
+        if "six_class_head" in model.meta:
+            head = model.meta["six_class_head"]
+            report["configuration"]["six_class_head"] = {
+                "requested": bool(six_class_head), "enabled": True, "format": head["format"],
+                "action": "fitted_from_current_train" if six_class_head else "retained_without_refit",
+                "source_counts": head["source_counts"], "source_recalls": head["source_recalls"],
+                "gate_margin": head["margin"],
+            }
+            report["source_sha256"]["six_class_head.py"] = sha256((ROOT / "six_class_head.py").read_bytes())
         (staging / "training.json").write_text(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2) + "\n")
         with (staging / "history.jsonl").open("w") as stream:
             for record in records:
@@ -242,7 +275,9 @@ def main():
     parser.add_argument("--pair-head", action="store_true", help="fit A ethanol/acetaldehyde correction on training rows only")
     parser.add_argument("--ethylene-head", action="store_true", help="fit A ethanol/ethylene correction on training rows only")
     parser.add_argument("--within-sensor-head", action="store_true", help="fit A second ethanol/ethylene head from a checkpoint with an ethylene head")
-    parser.add_argument("--head-only", action="store_true", help="fit one requested head without updating MLP/Adam")
+    parser.add_argument("--sensor-gain-head", action="store_true", help="fit A three-gas correction using sensor gain augmentation on training rows")
+    parser.add_argument("--six-class-head", action="store_true", help="fit the optional A six-gas discriminant on training rows only")
+    parser.add_argument("--head-only", action="store_true", help="fit requested correction heads without updating MLP/Adam")
     parser.add_argument("--label-provenance", help="Required for B: JSON with status and method; declared approval is not verified here")
     args = parser.parse_args()
     if args.epochs is not None and not 0 <= args.epochs <= 10000:
@@ -251,8 +286,8 @@ def main():
         epochs=args.epochs, learning_rate=args.learning_rate, batch_size=args.batch_size, seed=args.seed,
         stage_id=args.stage_id, label_provenance=args.label_provenance, sampling=args.sampling,
         input_noise=args.input_noise, pair_head=args.pair_head, ethylene_head=args.ethylene_head,
-        within_sensor_head=args.within_sensor_head,
-        head_only=args.head_only)
+        within_sensor_head=args.within_sensor_head, sensor_gain_head=args.sensor_gain_head,
+        six_class_head=args.six_class_head, head_only=args.head_only)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 

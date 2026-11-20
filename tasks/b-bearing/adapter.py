@@ -39,7 +39,7 @@ def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[st
 
     train_batch: {"train": path_to_jsonl, "validation": path_to_jsonl}
     config: {"output_dir", "epochs", "learning_rate", "stage_id", "label_provenance",
-             "hidden", "log1p", "asym", "weight_decay"}
+             "hidden", "log1p", "asym", "weight_decay", "rul_bucket_weights"}
     returns: {"checkpoint": path, "output_dir": path}
     """
     _require_baselines()
@@ -77,6 +77,8 @@ def train(previous_checkpoint: str, train_batch: dict[str, Any], config: dict[st
         cmd += ["--asym", repr(float(config["asym"]))]
     if config.get("weight_decay") is not None:
         cmd += ["--weight-decay", repr(float(config["weight_decay"]))]
+    if config.get("rul_bucket_weights") is not None:
+        cmd += ["--rul-bucket-weights", *(repr(float(value)) for value in config["rul_bucket_weights"])]
     subprocess.run(cmd, cwd=_HERE, check=True)
 
     checkpoint = output / "checkpoint.npz"

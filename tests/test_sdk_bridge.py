@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 import tempfile
 import time
 import unittest
@@ -19,6 +20,7 @@ from contest_harness.round import ModelReceipt, Round
 
 from harness import baseline, gates, sdk_runner, state
 from harness.config import DEFAULTS, REPO_ROOT
+from harness.sdk_predict import load_backend
 from scripts.sdk_smoke import OfflineHost, digest, validate_training_progress
 
 
@@ -50,6 +52,7 @@ class FakeRound:
         self.restored = []
         self.model_failure = False
         self.model_inputs = []
+        self.model_prompts = []
 
     def state_workspace(self, path):
         path.mkdir()
@@ -65,6 +68,7 @@ class FakeRound:
         self.call_ids.append(identity)
         body = json.loads(messages[-1]["content"])
         self.model_inputs.append(body)
+        self.model_prompts.append(messages[0]["content"])
         if "allowed_artifact_ids" in body:
             value = {"selected_artifact_id": self.selection, "reason": "测试选择"}
         else:
@@ -117,8 +121,9 @@ class BridgeTests(unittest.TestCase):
         return {"checkpoint": str(output / "checkpoint.npz"), "training_seconds": 0.0001}
 
     def run_bridge(self, *, after=0.80, saved=None, evaluation_error=None,
-                   before_metrics=None, after_metrics=None, parent_meta=None, archived=None):
-        before = {"metrics": before_metrics if before_metrics is not None else {"macro_f1": 0.70}, "groups": {}}
+                   before_metrics=None, after_metrics=None, before_groups=None, parent_meta=None, archived=None):
+        before = {"metrics": before_metrics if before_metrics is not None else {"macro_f1": 0.70},
+                  "groups": before_groups or {}}
         evaluated = {"metrics": after_metrics if after_metrics is not None else {"macro_f1": after}, "groups": {}}
         if evaluation_error is not None:
             before = evaluation_error
@@ -181,6 +186,22 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.rnd.model_inputs[-1]["allowed_artifact_ids"], ["parent"])
         self.assertEqual(self.rnd.model_inputs[-1]["local_candidate_diagnostics"]["metrics"]["rmse"], 90.0)
         self.assertEqual(self.rnd.model_inputs[-1]["condition_risk_gate"], self.rnd.decision["condition_risk_gate"])
+
+    def test_both_model_calls_explain_scope_direction_and_support_of_regression_evidence(self):
+        self.configure_c(action="keep")
+        self.config["gates"]["min_group_support"] = 24
+        groups = {"target:high": {"support": 25, "mean_signed_error": 3.0, "overestimate_fraction": 0.7},
+                  "target:low": {"support": 10, "rmse": 90.0}}
+        self.run_bridge(before_metrics={"rmse": 100.0, "mean_signed_error": -10.0}, before_groups=groups)
+        for index, field in enumerate(("local_diagnostics", "local_parent_diagnostics")):
+            payload = self.rnd.model_inputs[index]
+            self.assertEqual(payload["min_group_support"], 24)
+            self.assertEqual(payload[field]["metrics"]["mean_signed_error"], -10.0)
+            self.assertEqual(payload[field]["groups"], groups)
+            prompt = self.rnd.model_prompts[index]
+            self.assertIn("mean_signed_error = 预测 − 真值", prompt)
+            self.assertIn("缺少对应字段或低于 min_group_support 时标为证据不足", prompt)
+            self.assertIn("整体偏差和其他组的值都不能推出某组的偏差方向", prompt)
 
     def test_condition_risk_accepts_only_after_all_three_gates_and_passes_batch_size(self):
         self.configure_c()
@@ -434,6 +455,7 @@ class BridgeTests(unittest.TestCase):
                                 "experiment_signature": self._signature()}]}
         self.run_bridge(saved=saved)
         self.assertFalse(hasattr(self, "training_call"))
+        self.assertEqual(self.rnd.model_inputs[0]["rejected_training_actions"], {"retrain": 1})
         self.assertEqual(self.rnd.decision["repeat_of_round"], 1)
         self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
         self.assertEqual(self.rnd.final["configuration"]["repeat_of_round"], 1)
@@ -448,7 +470,40 @@ class BridgeTests(unittest.TestCase):
                                 "experiment_signature": signature}]}
         self.run_bridge(saved=saved)
         self.assertTrue(hasattr(self, "training_call"))
+        self.assertEqual(self.rnd.model_inputs[0]["rejected_training_actions"], {})
         self.assertIsNone(self.rnd.decision["repeat_of_round"])
+
+    def test_filtered_pair_head_does_not_change_executed_experiment_identity(self):
+        self.config["extra_train_args"] = ["--pair-head"]
+        saved = {"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "A",
+                 "decisions": [{"round_index": 1, "decision": "reject",
+                                "experiment_signature": self._signature()}]}
+        self.run_bridge(saved=saved)
+        self.assertFalse(hasattr(self, "training_call"))
+        self.assertEqual(self.rnd.decision["repeat_of_round"], 1)
+
+    def test_changed_batch_size_allows_training_and_exact_batch_size_blocks_repeats(self):
+        self.configure_c()
+        signature = self._signature(name="condition_finetune", epochs=150, learning_rate=0.001, batch_size=128)
+        saved = {"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                 "decisions": [{"round_index": 1, "decision": "reject", "experiment_signature": signature}]}
+        before = {"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0}
+        after = {"rmse": 101.0, "nasa_score": 1000.0, "max_overestimate": 10.0}
+        parent_meta = {"condition_normalization": {"method": "kmeans6"}}
+        self.rnd.round_index = 2
+        self.run_bridge(saved=saved, before_metrics=before, after_metrics=after, parent_meta=parent_meta)
+        self.assertEqual(self.training_call["batch_size"], 256)
+        self.assertEqual(self.rnd.decision["experiment_signature"]["action"]["batch_size"], 256)
+        self.assertEqual(self.rnd.decision["decision"], "reject")
+        self.assertEqual(self.rnd.model_inputs[0]["rejected_training_actions"], {})
+        saved = self.rnd.saved
+
+        del self.training_call
+        self.rnd.round_index = 3
+        self.run_bridge(saved=saved, before_metrics=before, parent_meta=parent_meta)
+        self.assertFalse(hasattr(self, "training_call"))
+        self.assertEqual(self.rnd.decision["repeat_of_round"], 2)
+        self.assertEqual(self.rnd.model_inputs[2]["rejected_training_actions"], {"condition_finetune": 2})
 
     def test_errored_experiment_may_be_retried(self):
         saved = {"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "A",
@@ -705,6 +760,43 @@ class TrainingProgressTests(unittest.TestCase):
             report["parent_checkpoint_sha256"] = "sha256:" + "00" * 32
             with self.assertRaisesRegex(RuntimeError, "摘要"):
                 validate_training_progress("A", report, parent, tampered)
+
+
+class WorkerDiagnosticsTests(unittest.TestCase):
+    def test_regression_reports_signed_errors_per_group_in_original_units(self):
+        targets = [1, 2, 3, 6, 10, 11, 30, 40, 50]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "validation.jsonl"
+            rows = [json.dumps({"id": str(i), "inputs": {"x": i}, "answer": target})
+                    for i, target in enumerate(targets)]
+            path.write_text("\n".join(rows), encoding="utf-8")
+            for profile, task, unit in (("B", "b-bearing", "minutes"), ("C", "c-engine", "cycles")):
+                with self.subTest(profile=profile):
+                    package = REPO_ROOT / "tasks" / task
+                    model_module, _ = load_backend(package / "baselines")
+                    x = np.arange(len(targets), dtype=float).reshape(-1, 1)
+                    model = model_module.Model("regression", ['[["key","x"]]'], [], x, np.full(len(x), 10.0))
+                    model.params["w2"].fill(0)
+                    checkpoint = root / f"{profile}.npz"
+                    model.save(checkpoint)
+                    config = {"python": sys.executable, "profile": profile, "package_root": str(package),
+                              "gates": {"max_train_seconds": 10}}
+                    result = baseline.evaluate(config, str(checkpoint), str(path))
+                    metrics, groups = result["metrics"], result["groups"]
+                    self.assertEqual(result["target_unit"], unit)
+                    self.assertEqual(result["rows"], 9)
+                    self.assertEqual(metrics["mean_signed_error"], -7.0)
+                    self.assertAlmostEqual(metrics["overestimate_fraction"], 4 / 9)
+                    self.assertEqual(metrics["max_overestimate"], 9.0)
+                    self.assertEqual([group["support"] for group in groups.values()], [3, 3, 3])
+                    self.assertEqual(groups["target:low"]["mean_signed_error"], 8.0)
+                    self.assertEqual(groups["target:low"]["overestimate_fraction"], 1.0)
+                    self.assertAlmostEqual(groups["target:low"]["rmse"], np.sqrt((81 + 64 + 49) / 3))
+                    self.assertAlmostEqual(groups["target:mid"]["overestimate_fraction"], 1 / 3)
+                    self.assertEqual(groups["target:high"]["mean_signed_error"], -30.0)
+                    self.assertEqual(groups["target:high"]["overestimate_fraction"], 0.0)
+                    self.assertEqual("nasa_score" in metrics, profile == "C")
 
 
 @unittest.skipUnless((REPO_ROOT / "竞赛训练包" / "cpu-a-guide-20261110-v1").is_dir(), "本地公开训练包不存在")
