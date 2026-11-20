@@ -3,6 +3,7 @@ import re
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 import os
 import platform
 from pathlib import Path
@@ -10,10 +11,10 @@ import tempfile
 import time
 
 try:
-    from .model import Model, checkpoint_digest, _THREADS, _encode_target
+    from .model import Model, blend_from_meta, checkpoint_digest, _THREADS, _encode_target
     from .data import read_dataset, sha256
 except ImportError:
-    from model import Model, checkpoint_digest, _THREADS, _encode_target
+    from model import Model, blend_from_meta, checkpoint_digest, _THREADS, _encode_target
     from data import read_dataset, sha256
 import numpy as np
 
@@ -86,10 +87,33 @@ def metrics(model, data):
     return {"mae": float(np.mean(np.abs(error))), "rmse": float(np.sqrt(np.mean(error ** 2)))}
 
 
+def blend_confidence_from_train(x, model, min_support=20, q_low=0.95, q_high=0.999):
+    """Training-side support counts and distance quantiles for the confidence taper."""
+    cond = model.condition
+    if cond is None:
+        raise ValueError("blend confidence requires condition normalization")
+    x = np.asarray(x, dtype=np.float64)
+    if cond["columns"] == "settings":
+        base = (x[:, -3:] - cond["settings_mean"]) / cond["settings_std"]
+    else:
+        base = x[:, :3]
+    d2 = ((base[:, None, :] - cond["centers"][None, :, :]) ** 2).sum(axis=2)
+    labels = d2.argmin(axis=1)
+    distance = np.sqrt(d2[np.arange(len(x)), labels])
+    support = np.bincount(labels, minlength=len(cond["centers"])).astype(np.int64)
+    low = float(np.quantile(distance, q_low))
+    high = float(np.quantile(distance, q_high))
+    if not high > low:
+        high = low + 1e-12
+    return {"method": "distance_taper", "q_low": low, "q_high": high,
+            "min_support": int(min_support), "support": support.tolist()}
+
+
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
               target_transform="none", target_calibration="none", condition_normalize="none",
-              condition_clusters=6, condition_columns="settings", parent_blend_alpha=None):
+              condition_clusters=6, condition_columns="settings", parent_blend_alpha=None,
+              blend_confidence="none", blend_taper_low=None, blend_taper_high=None, predict_cap_percentile=None):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -155,13 +179,45 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         model.set_condition_normalization(centers, sensor_mean, sensor_std, len(train["ids"]), columns=condition_columns,
                                         settings_mean=settings_mean, settings_std=settings_std)
     blend_switched = False
+    blend_method = "none"
     if parent_blend_alpha is not None:
         if isinstance(parent_blend_alpha, bool) or not isinstance(parent_blend_alpha, (int, float)) or not 0 < parent_blend_alpha <= 1:
             raise ValueError("parent blend weight must be in (0, 1]")
         if parent_model is None:
             raise ValueError("parent blend requires a resumable parent checkpoint")
-        blend_switched = model.meta.get("parent_blend") is None
-        model.set_parent_blend(parent_model, float(parent_blend_alpha))
+        if blend_confidence not in ("none", "distance", "prediction"):
+            raise ValueError("unsupported blend confidence")
+        inherited = parent_model.meta.get("parent_blend")
+        if inherited is not None:
+            # The parent is already anchored: reuse its anchor instead of nesting a
+            # second anchor, which would compare against the wrong parent product.
+            model.meta["parent_blend"] = inherited
+            model.blend = blend_from_meta(model.meta)
+            blend_method = "inherited_anchor"
+        else:
+            confidence = None
+            if blend_confidence == "distance":
+                confidence = blend_confidence_from_train(train["x"], model)
+            elif blend_confidence == "prediction":
+                if blend_taper_low is None or blend_taper_high is None:
+                    raise ValueError("prediction taper requires low and high bounds")
+                low, high = float(blend_taper_low), float(blend_taper_high)
+                if not (0 < low < high) or not math.isfinite(low) or not math.isfinite(high):
+                    raise ValueError("prediction taper bounds must satisfy 0 < low < high")
+                confidence = {"method": "prediction_taper", "t_low": low, "t_high": high}
+            blend_switched = model.meta.get("parent_blend") is None
+            model.set_parent_blend(parent_model, float(parent_blend_alpha), confidence=confidence)
+            blend_method = "parent_anchor"
+    elif blend_confidence != "none":
+        raise ValueError("blend confidence requires a parent blend")
+    cap_switched = False
+    if predict_cap_percentile is not None:
+        if isinstance(predict_cap_percentile, bool) or not isinstance(predict_cap_percentile, (int, float)) or not 0 < predict_cap_percentile <= 100:
+            raise ValueError("predict cap percentile must be in (0, 100]")
+        if model.meta["task"] != "regression":
+            raise ValueError("predict cap requires a regression target")
+        cap_switched = model.meta.get("predict_cap") is None
+        model.set_predict_cap(float(np.percentile(train["y"], float(predict_cap_percentile))))
     model.validate()
     count = config["epochs"] if epochs is None else epochs
     if type(count) is not int or not 1 <= count <= 10000:
@@ -203,8 +259,15 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                       "method": model.condition["method"], "columns": model.condition["columns"], "clusters": int(len(model.condition["centers"])),
                       "rows": int(model.condition["rows"])},
                   "condition_normalization_switched": condition_switched,
-                  "parent_blend": None if model.blend is None else {"alpha": model.blend["alpha"], "method": "parent_anchor"},
+                  "parent_blend": None if model.blend is None else {
+                      "alpha": model.blend["alpha"], "method": blend_method,
+                      "confidence": None if model.blend.get("confidence") is None else {
+                          key: (value.tolist() if isinstance(value, np.ndarray) else value)
+                          for key, value in model.blend["confidence"].items()}},
                   "parent_blend_switched": blend_switched,
+                  "predict_cap": model.cap,
+                  "predict_cap_percentile": predict_cap_percentile,
+                  "predict_cap_switched": cap_switched,
                   "parameter_count": model.meta["parameter_count"], "input_features": len(model.meta["paths"]),
                   "train_rows": len(train["ids"]), "validation_rows": len(validation["ids"]),
                   "train_sha256": train["sha256"], "validation_sha256": validation["sha256"],
@@ -249,17 +312,35 @@ def main():
     parser.add_argument("--condition-clusters", type=int, default=6, help="Number of k-means clusters for --condition-normalize (2..32, default 6)")
     parser.add_argument("--condition-columns", choices=("prefix3", "settings"), default="settings", help="Feature columns used for condition clustering: settings (default) uses the trailing 3 settings columns with standardized distance; prefix3 keeps the legacy first-three-columns behaviour")
     parser.add_argument("--parent-blend-alpha", type=float, default=None, help="Optional conservative anchor to the parent network; alpha in (0, 1] is the weight on the new model; default off")
+    parser.add_argument("--blend-confidence", choices=("none", "distance", "prediction"), default="none", help="Optional per-row taper of the parent-blend weight (distance: far-from-cluster rows fall back to the parent; prediction: high predicted RUL falls back); requires --condition-normalize and --parent-blend-alpha; default off")
+    parser.add_argument("--blend-taper-low", type=float, default=None, help="Prediction taper start (cycles): full candidate weight below this value")
+    parser.add_argument("--blend-taper-high", type=float, default=None, help="Prediction taper end (cycles): full parent weight above this value")
+    parser.add_argument("--predict-cap-percentile", type=float, default=None, help="Optional RUL prediction ceiling taken from this percentile of training targets (0, 100]; default off")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
         parser.error("epochs must be in 1..10000")
     if args.parent_blend_alpha is not None and not 0 < args.parent_blend_alpha <= 1:
         parser.error("parent blend alpha must be in (0, 1]")
+    if args.blend_confidence != "none":
+        if args.parent_blend_alpha is None:
+            parser.error("blend confidence requires --parent-blend-alpha")
+        if args.condition_normalize == "none":
+            parser.error("blend confidence requires --condition-normalize")
+        if args.blend_confidence == "prediction":
+            if args.blend_taper_low is None or args.blend_taper_high is None:
+                parser.error("prediction taper requires --blend-taper-low and --blend-taper-high")
+            if not 0 < args.blend_taper_low < args.blend_taper_high:
+                parser.error("taper bounds must satisfy 0 < low < high")
+    if args.predict_cap_percentile is not None and not 0 < args.predict_cap_percentile <= 100:
+        parser.error("predict cap percentile must be in (0, 100]")
     report = train_run(args.profile, args.train, args.validation, args.output, resume=args.resume or args.from_baseline,
         epochs=args.epochs, learning_rate=args.learning_rate, batch_size=args.batch_size, seed=args.seed,
         stage_id=args.stage_id, label_provenance=args.label_provenance, target_transform=args.target_transform, target_calibration=args.target_calibration,
         condition_normalize=args.condition_normalize,
         condition_clusters=args.condition_clusters, condition_columns=args.condition_columns,
-        parent_blend_alpha=args.parent_blend_alpha)
+        parent_blend_alpha=args.parent_blend_alpha, blend_confidence=args.blend_confidence,
+        blend_taper_low=args.blend_taper_low, blend_taper_high=args.blend_taper_high,
+        predict_cap_percentile=args.predict_cap_percentile)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 

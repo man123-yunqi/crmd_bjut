@@ -107,8 +107,39 @@ def blend_from_meta(meta):
             raise ValueError("invalid parent blend target scaling")
     if target_scale <= 0:
         raise ValueError("invalid parent blend target scaling")
+    confidence = stored.get("confidence")
+    if confidence is not None:
+        if not isinstance(confidence, dict) or confidence.get("method") not in ("distance_taper", "prediction_taper"):
+            raise ValueError("invalid blend confidence")
+        if confidence["method"] == "distance_taper":
+            q_low = confidence.get("q_low")
+            q_high = confidence.get("q_high")
+            min_support = confidence.get("min_support")
+            support = confidence.get("support")
+            for value in (q_low, q_high):
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                    raise ValueError("invalid blend confidence quantile")
+            if q_high <= q_low:
+                raise ValueError("invalid blend confidence quantile range")
+            if type(min_support) is not int or min_support <= 0:
+                raise ValueError("invalid blend confidence support threshold")
+            supports = np.asarray(support, dtype=np.int64)
+            if supports.ndim != 1 or len(supports) < 2 or np.any(supports < 0):
+                raise ValueError("invalid blend confidence support counts")
+            confidence = {"method": "distance_taper", "q_low": float(q_low), "q_high": float(q_high),
+                          "min_support": int(min_support), "support": supports}
+        else:
+            t_low = confidence.get("t_low")
+            t_high = confidence.get("t_high")
+            for value in (t_low, t_high):
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                    raise ValueError("invalid blend confidence taper bound")
+            if t_high <= t_low:
+                raise ValueError("invalid blend confidence taper range")
+            confidence = {"method": "prediction_taper", "t_low": float(t_low), "t_high": float(t_high)}
     return {"alpha": float(alpha), "params": tensors, "mean": mean, "scale": scale,
-            "target_mean": float(target_mean), "target_scale": float(target_scale)}
+            "target_mean": float(target_mean), "target_scale": float(target_scale),
+            "confidence": confidence}
 
 
 PARAMETERS = ("w1", "b1", "w2", "b2")
@@ -152,9 +183,11 @@ class Model:
                      "target_mean": target_mean,
                      "target_scale": target_scale,
                      "condition_normalization": None,
-                     "parent_blend": None}
+                     "parent_blend": None,
+                     "predict_cap": None}
         self.condition = None
         self.blend = None
+        self.cap = None
         self.validate()
 
     def validate(self):
@@ -219,8 +252,24 @@ class Model:
             for name in PARAMETERS:
                 if self.blend["params"][name].shape != shapes[name] or not np.array_equal(self.blend["params"][name], stored_blend["params"][name]):
                     raise ValueError("checkpoint parent blend tensors mismatch")
+            if stored_blend.get("confidence") is not None and self.condition is None:
+                raise ValueError("blend confidence requires condition normalization")
+            stored_confidence = stored_blend.get("confidence")
+            if (self.blend.get("confidence") is None) != (stored_confidence is None):
+                raise ValueError("checkpoint blend confidence state mismatch")
+            if stored_confidence is not None and stored_confidence["method"] == "distance_taper" and self.condition is not None:
+                if len(stored_confidence["support"]) != len(self.condition["centers"]):
+                    raise ValueError("blend confidence cluster count mismatch")
+            if stored_confidence is not None and stored_confidence["method"] == "distance_taper" and self.condition is None:
+                raise ValueError("blend confidence requires condition normalization")
+        cap = m.get("predict_cap")
+        if cap is not None and (isinstance(cap, bool) or not isinstance(cap, (int, float))
+                                or not math.isfinite(cap) or cap <= 0):
+            raise ValueError("invalid checkpoint prediction cap")
+        if self.cap is not None and cap != self.cap:
+            raise ValueError("checkpoint prediction cap state mismatch")
 
-    def set_parent_blend(self, parent, alpha):
+    def set_parent_blend(self, parent, alpha, confidence=None):
         """Anchor predictions to a stored parent network with weight alpha on this model."""
         alpha = float(alpha)
         if not 0 < alpha <= 1:
@@ -230,13 +279,24 @@ class Model:
         if parent.meta.get("target_transform", "none") != "none" or parent.meta.get("target_calibration"):
             raise ValueError("parent blend does not support transformed or calibrated parents")
         if parent.condition is not None or parent.blend is not None:
-            raise ValueError("父锚定不支持已经条件化或混合的父模型；请保留原锚点直接续训")
+            raise ValueError("parent model is already conditioned or anchored; reuse its anchor instead of nesting")
         payload = {"alpha": alpha,
                    "params": {name: parent.params[name].tolist() for name in PARAMETERS},
                    "mean": parent.mean.tolist(), "scale": parent.scale.tolist(),
                    "target_mean": parent.meta["target_mean"], "target_scale": parent.meta["target_scale"]}
+        if confidence is not None:
+            payload["confidence"] = confidence
         self.meta["parent_blend"] = payload
         self.blend = blend_from_meta(self.meta)
+        self.validate()
+
+    def set_predict_cap(self, value):
+        """Cap very high RUL predictions at a training-only distribution bound."""
+        value = float(value)
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError("prediction cap must be a positive finite number")
+        self.meta["predict_cap"] = value
+        self.cap = value
         self.validate()
 
     def set_condition_normalization(self, centers, sensor_mean, sensor_std, rows, columns="prefix3",
@@ -336,6 +396,34 @@ class Model:
         self.validate()
         return epoch_losses
 
+    def _blend_weights(self, x, value=None):
+        """Per-row weight on this model; low-confidence rows fall back to the parent."""
+        blend = self.blend
+        alpha = blend["alpha"]
+        confidence = blend.get("confidence")
+        if not confidence:
+            return np.full(len(x), alpha, dtype=np.float64)
+        if confidence["method"] == "prediction_taper":
+            if value is None:
+                raise ValueError("prediction taper requires candidate values")
+            taper = np.clip((confidence["t_high"] - value) / (confidence["t_high"] - confidence["t_low"]), 0.0, 1.0)
+            return alpha * taper
+        if self.condition is None:
+            return np.full(len(x), alpha, dtype=np.float64)
+        cond = self.condition
+        if cond["columns"] == "settings":
+            base = (x[:, -3:] - cond["settings_mean"]) / cond["settings_std"]
+        else:
+            base = x[:, :3]
+        d2 = ((base[:, None, :] - cond["centers"][None, :, :]) ** 2).sum(axis=2)
+        labels = d2.argmin(axis=1)
+        distance = np.sqrt(d2[np.arange(len(x)), labels])
+        q_low, q_high = confidence["q_low"], confidence["q_high"]
+        taper = np.clip((q_high - distance) / (q_high - q_low), 0.0, 1.0)
+        support = confidence["support"][labels].astype(np.float64)
+        support_factor = np.minimum(1.0, support / float(confidence["min_support"]))
+        return alpha * taper * support_factor
+
     def predict(self, x):
         _, logits = self.forward(self.normalized(x))
         if self.meta["task"] == "classification":
@@ -353,7 +441,10 @@ class Model:
             hidden = np.tanh(scaled @ parent["params"]["w1"] + parent["params"]["b1"])
             parent_logits = hidden @ parent["params"]["w2"] + parent["params"]["b2"]
             parent_value = np.maximum(parent_logits[:, 0] * parent["target_scale"] + parent["target_mean"], 0.0)
-            value = parent["alpha"] * value + (1.0 - parent["alpha"]) * parent_value
+            weights = self._blend_weights(x, value)
+            value = weights * value + (1.0 - weights) * parent_value
+        if self.cap is not None:
+            value = np.minimum(value, self.cap)
         return value
 
     def save(self, path):
@@ -392,6 +483,7 @@ class Model:
             model.mean, model.scale = arrays["mean"].copy(), arrays["scale"].copy()
             model.condition = condition_from_meta(model.meta)
             model.blend = blend_from_meta(model.meta)
+            model.cap = model.meta.get("predict_cap")
         model.validate()
         return model
 
