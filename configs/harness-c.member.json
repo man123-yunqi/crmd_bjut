@@ -12,9 +12,7 @@
     "--condition-normalize",
     "kmeans6",
     "--condition-columns",
-    "settings",
-    "--parent-blend-alpha",
-    "0.45"
+    "settings"
   ],
   "drift": {
     "psi_threshold": 0.2,
