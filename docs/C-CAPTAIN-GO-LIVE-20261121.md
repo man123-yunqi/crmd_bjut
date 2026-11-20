@@ -2,6 +2,12 @@
 
 > 一句话：**按下面步骤换镜像，第 1 轮必须 accept；如果试运行第 1 轮不是 accept，就别交这版，退回 v6。**
 
+## ⚠️ 三句必须遵守的话（先读这个）
+
+1. **镜像必须用 `feat/c-engine-taper` @ `b9f26cb` 的 `tasks/c-engine/baselines/`**（`model.py` + `train.py`）。构建后先跑 `python -m baselines.train --help | grep -E "blend-confidence|blend-taper"`，**没有输出就别交这版镜像**。
+2. **试运行第 1 轮必须是 `decision=accept`**。是 → 立刻打正式评测；不是（keep/reject/rollback）→ **停手，退回 v6 镜像（68.02）**，不要花正式次数赌。
+3. **C 尾部门禁三条同时满足**：RMSE 相对改善 ≥1%、NASA 求和 ≤ 本轮父模型、`max_overestimate` ≤ 本轮父模型。**不要用固定 `--parent-blend-alpha 0.45`**——官方父下 maxpos 200.7 > 189.2 必挂；只有锥形（0.9 + prediction_taper 180→320）能同时过三条。
+
 ## 0. 现在的状态
 
 | 项 | 值 |
