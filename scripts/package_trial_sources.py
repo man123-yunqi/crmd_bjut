@@ -40,6 +40,7 @@ def main():
     extras = ["Dockerfile", ".dockerignore", ".gitattributes", "scripts/build_image.sh",
               "scripts/verify_trial_candidate.py", "scripts/package_trial_sources.py",
               "scripts/test_sdk_offline.py", "docs/sdk-integration.md", "docs/sdk-validation.md",
+              "vendor/contest-harness-sdk-1.0.2/example/contest_submission.py",
               "docs/requirements-alignment-20261117.md",
               "vendor/contest-harness-sdk-1.0.2/tests/__init__.py",
               "vendor/contest-harness-sdk-1.0.2/tests/support.py",
