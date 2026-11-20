@@ -14,7 +14,13 @@
     "--condition-columns",
     "settings",
     "--parent-blend-alpha",
-    "0.45"
+    "0.9",
+    "--blend-confidence",
+    "prediction",
+    "--blend-taper-low",
+    "180",
+    "--blend-taper-high",
+    "320"
   ],
   "drift": {
     "psi_threshold": 0.2,
