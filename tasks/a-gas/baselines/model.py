@@ -8,10 +8,12 @@ from pathlib import Path
 import zipfile
 
 try:
+    from . import six_class_head
     from .pair_head import apply_pair_head, validate_pair_head
     from .ethylene_head import apply_ethylene_head, validate_ethylene_head
     from .within_sensor_head import apply_within_sensor_head, validate_within_sensor_head
 except ImportError:
+    import six_class_head
     from pair_head import apply_pair_head, validate_pair_head
     from ethylene_head import apply_ethylene_head, validate_ethylene_head
     from within_sensor_head import apply_within_sensor_head, validate_within_sensor_head
@@ -101,6 +103,8 @@ class Model:
             if m["task"] != "classification":
                 raise ValueError("pair head requires classification")
             validate_pair_head(m["pair_head"], classes)
+        if "six_class_head" in m:
+            six_class_head.validate(m["six_class_head"], classes, m["paths"])
         if "ethylene_head" in m:
             if m["task"] != "classification":
                 raise ValueError("ethylene head requires classification")
@@ -201,6 +205,8 @@ class Model:
                 result = apply_ethylene_head(self.meta["ethylene_head"], self.meta["classes"], x, result)
             if "within_sensor_head" in self.meta:
                 result = apply_within_sensor_head(self.meta["within_sensor_head"], self.meta["classes"], x, result)
+            if "six_class_head" in self.meta:
+                result = six_class_head.apply(self.meta["six_class_head"], x, result)
             return result
         return np.maximum(0, logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"])
 
