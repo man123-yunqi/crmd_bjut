@@ -17,7 +17,27 @@ import numpy as np
 PARAMETERS = ("w1", "b1", "w2", "b2")
 FORMAT = "contest.cpu-mlp.v1"
 MAX_CHECKPOINT_BYTES = 16 * 1024 * 1024
-TARGET_TRANSFORMS = ("identity", "log1p")
+TARGET_TRANSFORMS = ("identity", "log1p", "sqrt", "cbrt")
+
+
+def _forward_transform(y, transform):
+    if transform == "log1p":
+        return np.log1p(y)
+    if transform == "sqrt":
+        return np.sqrt(y)
+    if transform == "cbrt":
+        return np.cbrt(y)
+    return y
+
+
+def _inverse_transform(z, transform):
+    if transform == "log1p":
+        return np.expm1(z)
+    if transform == "sqrt":
+        return np.square(z)
+    if transform == "cbrt":
+        return z ** 3
+    return z
 
 
 class Model:
@@ -107,8 +127,7 @@ class Model:
             raise ValueError("target shape mismatch")
         if self.meta["task"] == "regression":
             y_raw = y
-            if self.meta.get("target_transform") == "log1p":
-                y = np.log1p(y)
+            y = _forward_transform(y, self.meta.get("target_transform", "identity"))
             target = (y - self.meta["target_mean"]) / self.meta["target_scale"]
         else:
             if np.any(y < 0) or np.any(y >= len(self.meta["classes"])):
@@ -178,8 +197,7 @@ class Model:
             result = np.exp(logits)
             return result / result.sum(axis=1, keepdims=True)
         raw = logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"]
-        if self.meta.get("target_transform") == "log1p":
-            raw = np.expm1(raw)
+        raw = _inverse_transform(raw, self.meta.get("target_transform", "identity"))
         return np.maximum(0, raw)
 
     def set_target_transform(self, transform, y):
@@ -199,7 +217,7 @@ class Model:
             self.second[k] = np.zeros_like(self.params[k])
         self.meta["epochs"] = 0
         self.meta["steps"] = 0
-        ty = np.log1p(y) if transform == "log1p" else y
+        ty = _forward_transform(y, transform)
         self.meta["target_mean"] = float(ty.mean())
         self.meta["target_scale"] = max(float(ty.std()), 1.0)
         self.meta["target_transform"] = transform
