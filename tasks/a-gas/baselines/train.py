@@ -12,6 +12,7 @@ try:
     from .model import Model, checkpoint_digest, _THREADS
     from .pair_head import fit_pair_head
     from .panel_head import fit_panel_head
+    from .log_mlp_head import fit_log_mlp_head
     from .ethylene_head import fit_ethylene_head, InsufficientEvidence
     from .within_sensor_head import fit_within_sensor_head, InsufficientEvidence as WithinSensorInsufficientEvidence
     from .data import read_dataset, sha256
@@ -19,6 +20,7 @@ except ImportError:
     from model import Model, checkpoint_digest, _THREADS
     from pair_head import fit_pair_head
     from panel_head import fit_panel_head
+    from log_mlp_head import fit_log_mlp_head
     from ethylene_head import fit_ethylene_head, InsufficientEvidence
     from within_sensor_head import fit_within_sensor_head, InsufficientEvidence as WithinSensorInsufficientEvidence
     from data import read_dataset, sha256
@@ -55,7 +57,7 @@ def metrics(model, data):
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
               sampling=None, input_noise=None, pair_head=False, ethylene_head=False,
-              within_sensor_head=False, head_only=False, panel_head=False):
+              within_sensor_head=False, head_only=False, panel_head=False, log_mlp_head=False):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -108,7 +110,9 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     if panel_head and (not head_only or config["profile"] != "A" or not resume
                        or "pair_head" not in model.meta or "ethylene_head" not in model.meta):
         raise ValueError("panel-head requires head-only and an A parent with pair and ethylene corrections")
-    if head_only and (sum(map(bool, (ethylene_head, within_sensor_head, panel_head))) != 1
+    if log_mlp_head and (not head_only or config["profile"] != "A"):
+        raise ValueError("log-MLP head requires head-only and task A")
+    if head_only and (sum(map(bool, (ethylene_head, within_sensor_head, panel_head, log_mlp_head))) != 1
                       or pair_head or epochs not in (None, 0)):
         raise ValueError("head-only requires exactly one requested head and zero MLP epochs")
     count = 0 if head_only else config["epochs"] if epochs is None else epochs
@@ -174,6 +178,13 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         model.meta["panel_head"] = fit_panel_head(train["x"], train["y"], classes)
         model.meta["panel_head"]["train_sha256"] = train["sha256"]
         model.validate()
+    log_action = "retained_without_refit" if "log_mlp_head" in model.meta else "not_requested"
+    if log_mlp_head:
+        model.meta["log_mlp_head"] = fit_log_mlp_head(
+            train["x"], train["y"], classes, model.meta["paths"], seed=model.meta["seed"])
+        model.meta["log_mlp_head"]["train_sha256"] = train["sha256"]
+        model.validate()
+        log_action = "fitted_from_current_train"
     records = []
     for _ in range(count):
         loss = model.fit(train["x"], train["y"], 1)[0]
@@ -222,7 +233,7 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                                              "format": model.meta.get("within_sensor_head", {}).get("format"),
                                              "gate_margin": model.meta.get("within_sensor_head", {}).get("gate_margin"),
                                              "source_fold_accuracy": model.meta.get("within_sensor_head", {}).get("source_fold_accuracy")}},
-                  "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py", "pair_head.py", "ethylene_head.py", "within_sensor_head.py", "panel_head.py")},
+                  "source_sha256": {name: sha256((ROOT / name).read_bytes()) for name in ("model.py", "data.py", "train.py", "predict.py", "pair_head.py", "ethylene_head.py", "within_sensor_head.py", "panel_head.py", "log_mlp_head.py")},
                   "label_provenance": provenance, "created_at": datetime.now(timezone.utc).isoformat()}
         if "panel_head" in model.meta:
             report["configuration"]["panel_head"] = {
@@ -230,6 +241,14 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                 "action": "fitted_from_current_train" if panel_head else "retained_without_refit",
                 "source_counts": model.meta["panel_head"]["counts"],
                 "format": model.meta["panel_head"]["format"]}
+        if "log_mlp_head" in model.meta:
+            report["configuration"]["log_mlp_head"] = {
+                "requested": bool(log_mlp_head), "enabled": True, "action": log_action,
+                "source_counts": model.meta["log_mlp_head"]["source_counts"],
+                "format": model.meta["log_mlp_head"]["format"],
+                "epochs": model.meta["log_mlp_head"]["epochs"],
+                "hidden": model.meta["log_mlp_head"]["hidden"],
+                "thresholds": model.meta["log_mlp_head"]["thresholds"]}
         (staging / "training.json").write_text(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2) + "\n")
         with (staging / "history.jsonl").open("w") as stream:
             for record in records:
@@ -259,6 +278,7 @@ def main():
     parser.add_argument("--within-sensor-head", action="store_true", help="fit A second ethanol/ethylene head from a checkpoint with an ethylene head")
     parser.add_argument("--head-only", action="store_true", help="fit one requested head without updating MLP/Adam")
     parser.add_argument("--panel-head", action="store_true", help="fit four panels for selective ethanol/ethylene correction")
+    parser.add_argument("--log-mlp-head", action="store_true", help="fit a source-only signed-log MLP correction head")
     parser.add_argument("--label-provenance", help="Required for B: JSON with status and method; declared approval is not verified here")
     args = parser.parse_args()
     if args.epochs is not None and not 0 <= args.epochs <= 10000:
@@ -268,7 +288,7 @@ def main():
         stage_id=args.stage_id, label_provenance=args.label_provenance, sampling=args.sampling,
         input_noise=args.input_noise, pair_head=args.pair_head, ethylene_head=args.ethylene_head,
         within_sensor_head=args.within_sensor_head,
-        head_only=args.head_only, panel_head=args.panel_head)
+        head_only=args.head_only, panel_head=args.panel_head, log_mlp_head=args.log_mlp_head)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 

@@ -286,7 +286,7 @@ def train(rnd):
     gas_batch = None
     if rnd.dataset_key == "A":
         gas_batch = _gas_training_batch(saved, data_hashes["train_sha256"], dataset, reference, config, profile["classes"])
-        for head in ("panel_head",):
+        for head in ("panel_head", "log_mlp_head"):
             if (parent_meta.get(head) or {}).get("train_sha256") == data_hashes["train_sha256"]:
                 options.pop("fit_" + head, None)
     signatures, pair_head_rule = _training_signatures(
@@ -337,6 +337,11 @@ def train(rnd):
             fallbacks.append({"step": "action_substitution",
                               "reason": "C 未条件化父：普通重训尾部风险不可接受，改用已验证的 condition_finetune"})
             action = options["condition_finetune"]
+        elif ("fit_log_mlp_head" in options and "fit_log_mlp_head" not in rejected_actions
+              and "log_mlp_head" not in parent_meta):
+            fallbacks.append({"step": "action_substitution",
+                              "reason": "A 尚无 signed-log MLP 校正头：优先拟合该头以提升跨批次漂移下的弱类别"})
+            action = options["fit_log_mlp_head"]
         elif ("fit_panel_head" in options and "fit_panel_head" not in rejected_actions
               and (strong_gas_parent or new_gas_drift or gas_pair_confusion)):
             fallbacks.append({"step": "action_substitution",

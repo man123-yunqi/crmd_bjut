@@ -57,7 +57,7 @@ def validate_training_progress(dataset, training, parent_path, candidate_path):
             raise RuntimeError("训练步数没有增加")
         return
     heads = {name: configuration.get(name, {}) for name in (
-        "ethylene_head", "within_sensor_head", "panel_head", "pair_head",
+        "ethylene_head", "within_sensor_head", "panel_head", "log_mlp_head", "pair_head",
     )}
     requested = {name for name, head in heads.items() if head.get("requested")}
     fitted = {name for name in requested if heads[name].get("enabled") is True
@@ -372,7 +372,7 @@ def main():
     parser.add_argument("--image")
     parser.add_argument("--action", choices=("keep", "retrain", "retrain_lower_lr", "retrain_more_epochs",
                                              "fit_ethylene_head", "fit_within_sensor_head", "fit_panel_head",
-                                             "short_finetune", "condition_finetune"),
+                                             "fit_log_mlp_head", "short_finetune", "condition_finetune"),
                         default="retrain")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()

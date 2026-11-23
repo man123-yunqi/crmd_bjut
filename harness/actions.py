@@ -20,7 +20,7 @@ TRAINING_ACTIONS = ("retrain", "retrain_lower_lr", "retrain_more_epochs")
 
 
 SDK_TRAINING_ACTIONS = TRAINING_ACTIONS + ("fit_ethylene_head", "fit_within_sensor_head", "fit_panel_head",
-                                           "short_finetune", "condition_finetune")
+                                           "fit_log_mlp_head", "short_finetune", "condition_finetune")
 
 
 def canonical(name: Any, allowed=ACTIONS) -> str | None:
@@ -87,6 +87,14 @@ def sdk_options(config: dict[str, Any], parent_meta: dict, train: dict, classes:
             paths = train.get("paths", [])
             expected_paths = [f'[["key","features"],["index",{index}]]' for index in range(128)]
             all_counts = np.bincount(np.asarray(train["y"], dtype=int), minlength=len(classes)) if len(train["y"]) else np.zeros(len(classes), dtype=int)
+            if (len(classes) == 6 and paths == expected_paths and all_counts.shape == (6,)
+                    and all_counts.min() >= 20):
+                options["fit_log_mlp_head"] = {
+                    "name": "fit_log_mlp_head", "epochs": 0, "learning_rate": 0.001,
+                    "extra_train_args": ["--log-mlp-head", "--head-only"],
+                    "mechanism": "在当前训练批次上训练一个带符号对数输入的 128-32-6 小 MLP；父模型不确定而该头置信且间隔足够时改判。保留父 MLP、Adam 和原校正头。",
+                    "risk": "该头在公开漂移批次上提升明显，饱和失真场景可能小幅变差；仍须本轮公开验证过 +0.005 门禁。",
+                }
             if (len(classes) == 6 and paths == expected_paths and all_counts.shape == (6,)
                     and all_counts.min() >= 20 and parent_meta.get("ethylene_head")
                     and parent_meta.get("pair_head")):

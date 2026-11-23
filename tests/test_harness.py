@@ -205,6 +205,23 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(second["extra_train_args"], ["--within-sensor-head", "--head-only"])
         self.assertIsNone(llm._validate({"recommended_action": second["name"]}))
 
+    def test_sdk_log_mlp_head_requires_full_sensor_layout_and_six_classes(self) -> None:
+        config = self.config()
+        config["actions"]["learning_rate"] = 0.001
+        paths = [f'[["key","features"],["index",{index}]]' for index in range(128)]
+        targets = np.repeat(np.arange(6), 20)
+        data = {"paths": paths, "y": targets}
+        head = actions.sdk_options(config, {}, data, CLASSES)["fit_log_mlp_head"]
+        self.assertEqual(head["epochs"], 0)
+        self.assertEqual(head["learning_rate"], 0.001)
+        self.assertEqual(head["extra_train_args"], ["--log-mlp-head", "--head-only"])
+        for bad in (
+            ({"paths": paths[::-1], "y": targets}),
+            ({"paths": paths, "y": targets[:-1]}),
+            ({"paths": paths, "y": np.repeat(np.arange(5), 20)}),
+        ):
+            self.assertNotIn("fit_log_mlp_head", actions.sdk_options(config, {}, bad, CLASSES))
+
     def test_sdk_panel_head_requires_full_sensor_layout_and_both_parent_heads(self) -> None:
         config = self.config()
         config["actions"]["learning_rate"] = 0.001
