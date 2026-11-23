@@ -48,6 +48,22 @@
 - **血缘**：父 epochs 240 / steps 13200 → 候选 epochs 245 / steps 13475（续训 5 epoch，Adam 未重置）。
 - **诚实披露**：epoch 数"5"参考了公开验证轨迹（3/5/8 epoch 呈现 608→599→636 峰谷），属温和超参调优，不是严格 a priori 选择；也不是从长训练里挑最优 epoch 存档。
 
+## sqrt 目标变换（11/23 进一步改善，取代 log1p）
+
+从官方基线（681.16）短续训 5 epoch，对比目标变换：
+
+| 变换 | 公开验证 RMSE |
+| --- | ---: |
+| identity | 666.65 |
+| log1p（v6） | 640.23 |
+| cbrt | 607.58 |
+| **sqrt** | **588.71** |
+
+- **sqrt 最优**：588.71，相对 log1p 改善 8%，且 low/mid/high 三组全改善（-33.8% / -18.3% / -10.8%），零退化。
+- 原理：sqrt 比 log1p 温和，保留更多高 RUL 区间区分度（sqrt(1500)=38.7 vs sqrt(954)=30.9，而 log1p 只差 0.45）。
+- 候选 SHA：`sha256:4aab1c0eb647d414448f3a205d3f9c9f4480bc4cd64a8a07db1dfb4016ea85e1`（hidden 96 / sqrt / 5 epoch）。
+- **建议用 `--sqrt` 取代 v6 的 `--log1p`**，其余配置不变，预期隐藏测试也改善。
+
 ## 限制
 
 1. 单快照 34 维特征不含轴承总寿命 N，绝对 RUL 无法唯一确定；RMSE 天花板接近「预测均值」水平（验证集标准差 465.5）。
@@ -66,6 +82,6 @@
 
 ## 推荐方案与待接入参数
 
-- 推荐：`--hidden 96 --log1p --weight-decay 1e-3 --save-best --selection <训练侧留出轴承>`
-- 新增参数（默认关闭，需队长接入白名单）：`--hidden`、`--log1p`、`--asym`、`--weight-decay`、`--save-best`、`--selection`
+- 推荐：`--hidden 96 --sqrt --weight-decay 0.001 --asym 1 --learning-rate 0.001 --epochs 5`
+- 新增参数（默认关闭，需队长接入白名单）：`--hidden`、`--log1p`、`--sqrt`、`--cbrt`、`--asym`、`--weight-decay`、`--save-best`、`--selection`、`--units-aux`
 - 不传任何新参数时，行为与官方一致（基线 681.16）。
