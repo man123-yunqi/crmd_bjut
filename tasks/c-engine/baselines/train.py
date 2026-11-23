@@ -114,7 +114,7 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
               target_transform="none", target_calibration="none", condition_normalize="none",
               condition_clusters=6, condition_columns="settings", parent_blend_alpha=None,
               blend_confidence="none", blend_taper_low=None, blend_taper_high=None,
-              blend_minimum_alpha=0.0, predict_cap_percentile=None):
+              blend_minimum_alpha=0.0, predict_cap_percentile=None, predict_cap=None):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -216,7 +216,16 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     elif blend_confidence != "none":
         raise ValueError("blend confidence requires a parent blend")
     cap_switched = False
-    if predict_cap_percentile is not None:
+    if predict_cap is not None and predict_cap_percentile is not None:
+        raise ValueError('predict cap and predict cap percentile are mutually exclusive')
+    if predict_cap is not None:
+        if isinstance(predict_cap, bool) or not isinstance(predict_cap, (int, float)) or not np.isfinite(predict_cap) or predict_cap <= 0:
+            raise ValueError('predict cap must be a positive finite number')
+        if model.meta['task'] != 'regression':
+            raise ValueError('predict cap requires a regression target')
+        cap_switched = model.meta.get('predict_cap') is None
+        model.set_predict_cap(float(predict_cap))
+    elif predict_cap_percentile is not None:
         if isinstance(predict_cap_percentile, bool) or not isinstance(predict_cap_percentile, (int, float)) or not 0 < predict_cap_percentile <= 100:
             raise ValueError("predict cap percentile must be in (0, 100]")
         if model.meta["task"] != "regression":
@@ -321,6 +330,7 @@ def main():
     parser.add_argument("--blend-taper-high", type=float, default=None, help="Prediction taper end (cycles): minimum candidate weight above this value")
     parser.add_argument("--blend-minimum-alpha", type=float, default=0.0,
                         help="Minimum candidate weight for prediction taper")
+    parser.add_argument("--predict-cap", type=float, default=None, help="Optional absolute RUL prediction cap (cycles)")
     parser.add_argument("--predict-cap-percentile", type=float, default=None, help="Optional RUL prediction ceiling taken from this percentile of training targets (0, 100]; default off")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
@@ -347,7 +357,7 @@ def main():
         parent_blend_alpha=args.parent_blend_alpha, blend_confidence=args.blend_confidence,
         blend_taper_low=args.blend_taper_low, blend_taper_high=args.blend_taper_high,
         blend_minimum_alpha=args.blend_minimum_alpha,
-        predict_cap_percentile=args.predict_cap_percentile)
+        predict_cap_percentile=args.predict_cap_percentile, predict_cap=args.predict_cap)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 
