@@ -12,7 +12,9 @@
     "--condition-normalize",
     "kmeans6",
     "--condition-columns",
-    "settings"
+    "settings",
+    "--predict-cap",
+    "250"
   ],
   "drift": {
     "psi_threshold": 0.2,

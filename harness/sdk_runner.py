@@ -286,7 +286,7 @@ def train(rnd):
     gas_batch = None
     if rnd.dataset_key == "A":
         gas_batch = _gas_training_batch(saved, data_hashes["train_sha256"], dataset, reference, config, profile["classes"])
-        for head in ("sensor_gain_head", "six_class_head"):
+        for head in ("panel_head",):
             if (parent_meta.get(head) or {}).get("train_sha256") == data_hashes["train_sha256"]:
                 options.pop("fit_" + head, None)
     signatures, pair_head_rule = _training_signatures(
@@ -321,13 +321,11 @@ def train(rnd):
         fallbacks.append({"step": "optimization", "reason": "父模型评估失败或本地计算截止，跳过优化"})
     # 已验证的任务路径先尝试有限的训练变化。
     # 替换会写入 local_fallbacks，模型仍可选择保留父模型，门禁不降低。
-    if rnd.dataset_key == "B" and action["name"] in (*actions.TRAINING_ACTIONS, "short_finetune"):
-        for preferred in ("spectral_finetune", "weighted_short_finetune"):
-            if preferred in options and preferred not in rejected_actions:
-                fallbacks.append({"step": "action_substitution",
-                                  "reason": f"B 原始尺度父与当前训练支持满足条件，优先尝试 {preferred}"})
-                action = options[preferred]
-                break
+    if (rnd.dataset_key == "B" and action["name"] in actions.TRAINING_ACTIONS
+            and "short_finetune" in options and "short_finetune" not in rejected_actions):
+        fallbacks.append({"step": "action_substitution",
+                          "reason": "B 普通重训改用已验证的 5 epoch sqrt 短续训，避免长程重训过拟合公开验证"})
+        action = options["short_finetune"]
     if action["name"] in actions.TRAINING_ACTIONS:
         parent_f1 = (before.get("metrics") or {}).get("macro_f1")
         strong_gas_parent = (isinstance(parent_f1, (int, float))
@@ -339,16 +337,11 @@ def train(rnd):
             fallbacks.append({"step": "action_substitution",
                               "reason": "C 未条件化父：普通重训尾部风险不可接受，改用已验证的 condition_finetune"})
             action = options["condition_finetune"]
-        elif ("fit_sensor_gain_head" in options and "fit_sensor_gain_head" not in rejected_actions
-              and (new_gas_drift or (not parent_meta.get("sensor_gain_head") and (strong_gas_parent or gas_pair_confusion)))):
+        elif ("fit_panel_head" in options and "fit_panel_head" not in rejected_actions
+              and (strong_gas_parent or new_gas_drift or gas_pair_confusion)):
             fallbacks.append({"step": "action_substitution",
-                              "reason": "A 存在适合做校正的父模型、气体混淆或新增训练漂移，尝试传感器增益校正"})
-            action = options["fit_sensor_gain_head"]
-        elif ("fit_six_class_head" in options and "fit_six_class_head" not in rejected_actions
-              and (strong_gas_parent or new_gas_drift or "fit_sensor_gain_head" in rejected_actions)):
-            fallbacks.append({"step": "action_substitution",
-                              "reason": "A 已有强父、出现新增训练漂移或增益校正未获采用，尝试有训练侧支持的六分类校正"})
-            action = options["fit_six_class_head"]
+                              "reason": "A 已有双校正头且父模型足够强/存在混淆或新增漂移：优先尝试四组面板一致改判"})
+            action = options["fit_panel_head"]
         elif (rnd.dataset_key == "A" and not parent_meta.get("ethylene_head")
               and "fit_ethylene_head" in options and strong_gas_parent):
             fallbacks.append({"step": "action_substitution",

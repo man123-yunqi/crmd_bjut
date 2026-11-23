@@ -205,21 +205,27 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(second["extra_train_args"], ["--within-sensor-head", "--head-only"])
         self.assertIsNone(llm._validate({"recommended_action": second["name"]}))
 
-    def test_sdk_six_class_head_requires_sensor_layout_and_all_six_classes(self) -> None:
+    def test_sdk_panel_head_requires_full_sensor_layout_and_both_parent_heads(self) -> None:
         config = self.config()
         config["actions"]["learning_rate"] = 0.001
         paths = [f'[["key","features"],["index",{index}]]' for index in range(128)]
         targets = np.repeat(np.arange(6), 20)
-        parent = {"learning_rate": 0.003}
-        options = actions.sdk_options(config, parent, {"paths": paths, "y": targets}, CLASSES)
-        head = options["fit_six_class_head"]
+        data = {"paths": paths, "y": targets}
+        parent = {"learning_rate": 0.003, "pair_head": {"format": "x"}, "ethylene_head": {"format": "x"}}
+        head = actions.sdk_options(config, parent, data, CLASSES)["fit_panel_head"]
         self.assertEqual(head["epochs"], 0)
-        self.assertEqual(head["learning_rate"], 0.003)
-        self.assertEqual(head["extra_train_args"], ["--six-class-head", "--head-only"])
-        for data in ({"paths": paths[::-1], "y": targets}, {"paths": paths, "y": targets[:-1]}):
-            self.assertNotIn("fit_six_class_head", actions.sdk_options(config, parent, data, CLASSES))
+        self.assertEqual(head["learning_rate"], 0.001)
+        self.assertEqual(head["extra_train_args"], ["--panel-head", "--head-only"])
+        for bad in (
+            ({"pair_head": {"format": "x"}}, data),
+            ({"ethylene_head": {"format": "x"}}, data),
+            (parent, {"paths": paths[::-1], "y": targets}),
+            (parent, {"paths": paths, "y": targets[:-1]}),
+            (parent, {"paths": paths, "y": np.repeat(np.arange(5), 20)}),
+        ):
+            self.assertNotIn("fit_panel_head", actions.sdk_options(config, bad[0], bad[1], CLASSES))
 
-    def test_sdk_b_short_finetune_is_fixed_and_preserves_wider_parent(self) -> None:
+    def test_sdk_b_short_finetune_uses_sqrt_and_preserves_wider_parent(self) -> None:
         config = self.config()
         config.update(profile="B")
         config["actions"]["learning_rate"] = 0.001
@@ -228,30 +234,23 @@ class ActionTests(unittest.TestCase):
                 action = actions.sdk_options(config, {"hidden": hidden}, {}, [])["short_finetune"]
                 self.assertEqual(action["epochs"], 5)
                 self.assertEqual(action["learning_rate"], 0.001)
-                self.assertEqual(action["extra_train_args"], ["--hidden", expected, "--log1p",
+                self.assertEqual(action["extra_train_args"], ["--hidden", expected, "--sqrt",
                                                              "--weight-decay", "0.001", "--asym", "1"])
+                self.assertNotIn("--log1p", action["extra_train_args"])
                 self.assertNotIn("--save-best", action["extra_train_args"])
                 self.assertNotIn("--selection", action["extra_train_args"])
 
-    def test_sdk_b_weighted_finetune_requires_supported_rul_groups_and_raw_parent(self) -> None:
+    def test_sdk_b_overfit_sensitive_actions_are_not_offered(self) -> None:
         config = self.config()
         config.update(profile="B")
         config["actions"]["learning_rate"] = 0.001
         paths = [f"f{i}" for i in range(34)]
         targets = np.arange(60)
-        action = "weighted_short_finetune"
         options = actions.sdk_options(config, {}, {"paths": paths, "y": targets}, [])
-        self.assertEqual(options[action]["extra_train_args"],
-                         options["short_finetune"]["extra_train_args"] + ["--rul-bucket-weights", "1", "1.5", "1"])
-        self.assertEqual((options[action]["epochs"], options[action]["learning_rate"]), (5, 0.001))
-        self.assertIn(action, actions.SDK_TRAINING_ACTIONS)
-        for parent, data in (
-            ({"target_transform": "log1p"}, {"paths": paths, "y": targets}),
-            ({}, {"paths": paths[:24], "y": targets}),
-            ({}, {"paths": paths, "y": targets[:59]}),
-            ({}, {"paths": paths, "y": np.zeros(60)}),
-        ):
-            self.assertNotIn(action, actions.sdk_options(config, parent, data, []))
+        self.assertNotIn("weighted_short_finetune", options)
+        self.assertNotIn("spectral_finetune", options)
+        self.assertNotIn("weighted_short_finetune", actions.SDK_TRAINING_ACTIONS)
+        self.assertNotIn("spectral_finetune", actions.SDK_TRAINING_ACTIONS)
 
     def test_sdk_c_condition_parameters_and_complex_parent_safety(self) -> None:
         config = self.config()
@@ -263,18 +262,20 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(action["extra_train_args"], ["--condition-normalize", "kmeans6", "--condition-clusters", "6",
                                                      "--condition-columns", "settings", "--parent-blend-alpha", "0.8",
                                                      "--blend-confidence", "prediction", "--blend-taper-low", "200",
-                                                     "--blend-taper-high", "340", "--blend-minimum-alpha", "0.35"])
+                                                     "--blend-taper-high", "340", "--blend-minimum-alpha", "0.35",
+                                                     "--predict-cap", "250"])
         for meta in ({"condition_normalization": {"method": "kmeans6"}},
                      {"condition_normalization": {"method": "kmeans6"}, "parent_blend": {"alpha": 0.25}}):
             with self.subTest(parent=meta):
                 continued = actions.sdk_options(config, meta, data, [])["condition_finetune"]
-                self.assertEqual(continued["extra_train_args"], [])
+                self.assertEqual(continued["extra_train_args"], ["--predict-cap", "250"])
         for meta in ({"parent_blend": {"alpha": 0.25}}, {"target_calibration": {"slope": 1}},
                      {"target_transform": "log1p"}, {"predict_cap": 300.0}):
             with self.subTest(parent=meta):
                 extra = actions.sdk_options(config, meta, data, [])["condition_finetune"]["extra_train_args"]
                 self.assertIn("--condition-normalize", extra)
                 self.assertNotIn("--parent-blend-alpha", extra)
+                self.assertEqual(extra[-2:], ["--predict-cap", "250"])
         self.assertNotIn("condition_finetune", actions.sdk_options(config, {}, {"paths": ["f0"]}, []))
 
     def test_pair_head_guard(self) -> None:

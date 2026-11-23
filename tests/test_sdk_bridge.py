@@ -163,6 +163,20 @@ class BridgeTests(unittest.TestCase):
                 "inputs": {"features": list(range(24))}, "answer": float(100 + i)})
                 for i in range(40)), encoding="utf-8")
 
+    def configure_b(self, action="retrain"):
+        self.rnd.dataset_key = "B"
+        self.rnd.task = {"task": "regression", "metric": "rmse", "metric_direction": "lower", "target_unit": "minutes"}
+        self.rnd.frame = {"current_validation": {"rmse": 700.0}}
+        self.rnd.host_score = 650.0
+        self.rnd.action = action
+        self.config.update(profile="B")
+        self.config["gates"].update(metric="rmse", direction="lower", min_delta=0.01)
+        self.profile = {"task": "regression", "profile": "B", "classes": []}
+        for path in (self.rnd.data.train_path, self.rnd.data.validation_path):
+            path.write_text('\n'.join(json.dumps({"id": f"{path.stem}-{i}",
+                "inputs": {"features": list(range(34))}, "answer": float(100 + i * 20)})
+                for i in range(60)), encoding="utf-8")
+
     def configure_a_head(self, macro_f1=0.92):
         classes = ["Ethanol", "Ethylene", "Ammonia", "Acetaldehyde", "Acetone", "Toluene"]
         self.rnd.dataset_key = "A"
@@ -525,6 +539,14 @@ class BridgeTests(unittest.TestCase):
         self.run_bridge(before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
                         after_metrics={"rmse": 90.0, "nasa_score": 900.0, "max_overestimate": 9.0})
         self.assertEqual(self.rnd.decision["action"]["name"], "condition_finetune")
+        self.assertTrue(any(item["step"] == "action_substitution"
+                            for item in self.rnd.decision["local_fallbacks"]))
+
+    def test_b_plain_retrain_switches_to_sqrt_short_finetune(self):
+        self.configure_b(action="retrain")
+        self.run_bridge(before_metrics={"rmse": 700.0}, after_metrics={"rmse": 650.0})
+        self.assertEqual(self.rnd.decision["action"]["name"], "short_finetune")
+        self.assertIn("--sqrt", self.rnd.decision["action"]["extra_train_args"])
         self.assertTrue(any(item["step"] == "action_substitution"
                             for item in self.rnd.decision["local_fallbacks"]))
 

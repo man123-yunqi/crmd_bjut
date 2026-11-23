@@ -57,13 +57,12 @@ def validate_training_progress(dataset, training, parent_path, candidate_path):
             raise RuntimeError("训练步数没有增加")
         return
     heads = {name: configuration.get(name, {}) for name in (
-        "ethylene_head", "within_sensor_head", "sensor_gain_head", "six_class_head", "pair_head",
+        "ethylene_head", "within_sensor_head", "panel_head", "pair_head",
     )}
     requested = {name for name, head in heads.items() if head.get("requested")}
     fitted = {name for name in requested if heads[name].get("enabled") is True
               and heads[name].get("action") == "fitted_from_current_train"}
-    valid_heads = ("sensor_gain_head" in fitted if "sensor_gain_head" in requested else
-                   len(fitted) == 1 and requested == fitted and "pair_head" not in requested)
+    valid_heads = len(fitted) == 1 and requested == fitted and "pair_head" not in requested
     if (dataset != "A" or configuration.get("head_only") is not True
             or configuration.get("requested_epochs") != 0 or final != initial
             or training["final_epochs"] != training["initial_epochs"]
@@ -372,9 +371,8 @@ def main():
     parser.add_argument("--full-data", action="store_true")
     parser.add_argument("--image")
     parser.add_argument("--action", choices=("keep", "retrain", "retrain_lower_lr", "retrain_more_epochs",
-                                             "fit_ethylene_head", "fit_within_sensor_head", "fit_sensor_gain_head",
-                                             "fit_six_class_head",
-                                             "short_finetune", "weighted_short_finetune", "spectral_finetune", "condition_finetune"),
+                                             "fit_ethylene_head", "fit_within_sensor_head", "fit_panel_head",
+                                             "short_finetune", "condition_finetune"),
                         default="retrain")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()

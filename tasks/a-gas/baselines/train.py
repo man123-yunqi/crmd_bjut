@@ -172,6 +172,7 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
             within_action = "fitted_from_current_train"
     if panel_head:
         model.meta["panel_head"] = fit_panel_head(train["x"], train["y"], classes)
+        model.meta["panel_head"]["train_sha256"] = train["sha256"]
         model.validate()
     records = []
     for _ in range(count):
@@ -225,7 +226,9 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                   "label_provenance": provenance, "created_at": datetime.now(timezone.utc).isoformat()}
         if "panel_head" in model.meta:
             report["configuration"]["panel_head"] = {
-                "requested": panel_head, "source_counts": model.meta["panel_head"]["counts"],
+                "requested": panel_head, "enabled": True,
+                "action": "fitted_from_current_train" if panel_head else "retained_without_refit",
+                "source_counts": model.meta["panel_head"]["counts"],
                 "format": model.meta["panel_head"]["format"]}
         (staging / "training.json").write_text(json.dumps(report, ensure_ascii=False, allow_nan=False, indent=2) + "\n")
         with (staging / "history.jsonl").open("w") as stream:
