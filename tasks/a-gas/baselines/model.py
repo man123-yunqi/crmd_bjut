@@ -8,17 +8,13 @@ from pathlib import Path
 import zipfile
 
 try:
-    from . import six_class_head
     from .pair_head import apply_pair_head, validate_pair_head
     from .ethylene_head import apply_ethylene_head, validate_ethylene_head
     from .within_sensor_head import apply_within_sensor_head, validate_within_sensor_head
-    from .sensor_gain_head import apply_sensor_gain_head, validate_sensor_gain_head
 except ImportError:
-    import six_class_head
     from pair_head import apply_pair_head, validate_pair_head
     from ethylene_head import apply_ethylene_head, validate_ethylene_head
     from within_sensor_head import apply_within_sensor_head, validate_within_sensor_head
-    from sensor_gain_head import apply_sensor_gain_head, validate_sensor_gain_head
 
 _THREADS = int(os.environ.get("BASELINE_CPU_THREADS", "1"))
 if not 1 <= _THREADS <= 8:
@@ -113,14 +109,6 @@ class Model:
             if m["task"] != "classification" or "ethylene_head" not in m:
                 raise ValueError("within-sensor head requires A classification and ethylene head")
             validate_within_sensor_head(m["within_sensor_head"], classes)
-        if "sensor_gain_head" in m:
-            if m["task"] != "classification" or len(m["paths"]) != 128:
-                raise ValueError("sensor-gain head requires the 128-feature A classifier")
-            validate_sensor_gain_head(m["sensor_gain_head"], classes)
-        if "six_class_head" in m:
-            if m["task"] != "classification":
-                raise ValueError("six-class head requires classification")
-            six_class_head.validate(m["six_class_head"], classes, m["paths"])
 
     def normalized(self, x):
         if x.ndim != 2 or x.shape[1] != len(self.meta["paths"]) or not np.all(np.isfinite(x)):
@@ -213,10 +201,6 @@ class Model:
                 result = apply_ethylene_head(self.meta["ethylene_head"], self.meta["classes"], x, result)
             if "within_sensor_head" in self.meta:
                 result = apply_within_sensor_head(self.meta["within_sensor_head"], self.meta["classes"], x, result)
-            if "sensor_gain_head" in self.meta:
-                result = apply_sensor_gain_head(self.meta["sensor_gain_head"], x, result)
-            if "six_class_head" in self.meta:
-                result = six_class_head.apply(self.meta["six_class_head"], x, result)
             return result
         return np.maximum(0, logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"])
 
