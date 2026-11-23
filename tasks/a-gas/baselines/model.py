@@ -11,10 +11,12 @@ try:
     from .pair_head import apply_pair_head, validate_pair_head
     from .ethylene_head import apply_ethylene_head, validate_ethylene_head
     from .within_sensor_head import apply_within_sensor_head, validate_within_sensor_head
+    from .panel_head import apply_panel_head, validate_panel_head
 except ImportError:
     from pair_head import apply_pair_head, validate_pair_head
     from ethylene_head import apply_ethylene_head, validate_ethylene_head
     from within_sensor_head import apply_within_sensor_head, validate_within_sensor_head
+    from panel_head import apply_panel_head, validate_panel_head
 
 _THREADS = int(os.environ.get("BASELINE_CPU_THREADS", "1"))
 if not 1 <= _THREADS <= 8:
@@ -109,6 +111,10 @@ class Model:
             if m["task"] != "classification" or "ethylene_head" not in m:
                 raise ValueError("within-sensor head requires A classification and ethylene head")
             validate_within_sensor_head(m["within_sensor_head"], classes)
+        if "panel_head" in m:
+            if m.get("profile") != "A" or "pair_head" not in m or "ethylene_head" not in m:
+                raise ValueError("panel head requires an A parent with pair and ethylene corrections")
+            validate_panel_head(m["panel_head"], classes, m["paths"])
 
     def normalized(self, x):
         if x.ndim != 2 or x.shape[1] != len(self.meta["paths"]) or not np.all(np.isfinite(x)):
@@ -201,6 +207,8 @@ class Model:
                 result = apply_ethylene_head(self.meta["ethylene_head"], self.meta["classes"], x, result)
             if "within_sensor_head" in self.meta:
                 result = apply_within_sensor_head(self.meta["within_sensor_head"], self.meta["classes"], x, result)
+            if "panel_head" in self.meta:
+                result = apply_panel_head(self.meta["panel_head"], self.meta["classes"], x, result)
             return result
         return np.maximum(0, logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"])
 

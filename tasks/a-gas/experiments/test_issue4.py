@@ -2,10 +2,11 @@
 
 import json
 import os
-import select
+from queue import Queue
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import unittest
 import zipfile
 from pathlib import Path
@@ -119,9 +120,9 @@ class EthyleneHeadTests(unittest.TestCase):
             try:
                 process.stdin.write(request + "\n")
                 process.stdin.flush()
-                readable, _, _ = select.select([process.stdout], [], [], 5)
-                self.assertTrue(readable, "prediction waited for stdin EOF")
-                outputs = json.loads(process.stdout.readline())["outputs"]
+                line = Queue(maxsize=1)
+                Thread(target=lambda: line.put(process.stdout.readline()), daemon=True).start()
+                outputs = json.loads(line.get(timeout=5))["outputs"]
                 self.assertEqual(len(outputs), 6)
                 self.assertEqual(len({item["score"] for item in outputs if item["score"] == max(x["score"] for x in outputs)}), 1)
             finally:
