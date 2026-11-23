@@ -108,9 +108,22 @@ C 的 cap250 在本次公开验证上把 RMSE 从 46.7068 轻微推到 46.7215�
 - **C**：v7 已验证条件化对隐藏略好；cap250 主要改善尾部风险。最差阶段 74.65 能否下降仍需平台确认。
 - **分数预期**：A 的最弱阶段从 0.376 抬到 0.74 量级，A 单项有望从 62 升到 70+；B/C 维持或小幅改善，总分有机会进入 73–78。80 分仍取决于平台后四个阶段的适配效果，不能承诺。
 
-## 6. 下一步（未执行）
+## 6. 镜像与下一步
 
-1. 从本分支构建镜像：`docker build --platform linux/amd64 -t aiplus-harness:v8 .`
-2. 运行 `scripts/verify_trial_candidate.py --image aiplus-harness:v8 --output dist/v8-candidate`。
-3. 队长确认后再发起平台试运行，重点看 A 第 3 轮是否出现 `fit_panel_head` 且被接受、B 第 1 轮 sqrt 候选、C 第 1 轮 cap250 候选。
+已构建并完成本地全量验收：
+
+| 项目 | 值 |
+| --- | --- |
+| 镜像 | `aiplus-harness:v8b` |
+| 镜像 ID | `sha256:15f6483420b894ab3a4f47b5c1f4bc91926413e7f04b3677e8268e820408c6dd` |
+| 归档 | `dist/v8-candidate-20261123d/harness-sdk-v3rc.tar`（65,225,728 字节） |
+| 归档 SHA-256 | `e3d717d87a6d6813cb08014b8ca4bdcf77e1318e502b0ec44e8564850c045bc0` |
+| 验收 | `project-unit`、`official-offline`、容器检查、A/B/C 全量三轮、`docker save/load` 全部通过 |
+| 状态 | `local_validation_passed_platform_unverified` |
+
+下一步（尚未执行，需队长确认）：
+
+1. 上传归档并等待平台显示「镜像可用」。
+2. 新建提交版本，使用 `dist/v8-method.md` 作为方法说明。
+3. 发起平台试运行，重点看 A 第 1 轮 `fit_log_mlp_head` 是否被接受、B 第 1 轮 sqrt 候选、C 第 1 轮 cap250 候选。
 4. 正式评测只剩 1 次，只有试运行三项均不低于 v6 同阶段时才使用。
