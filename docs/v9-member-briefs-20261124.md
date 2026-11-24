@@ -181,3 +181,77 @@ git push -u origin <你的分支>
 - 是否触碰门禁/超参（应为“否”）。
 
 分支地址：<https://github.com/man123-yunqi/crmd_bjut/tree/integration/v9-20261124>
+
+## 7. 补充：训练方法、算法与数据处理
+
+### 7.1 通用训练与复现参数
+
+| 项目 | A | B | C |
+| --- | --- | --- | --- |
+| 输入 | 128（16 传感器 × 8 特征） | 34 | 24（含 settings 三列） |
+| 网络 | 128→32 tanh→6 softmax | 34→96 tanh→1 | 24→32 tanh→1 |
+| 优化器 | Adam β=(0.9, 0.999), ε=1e-8 | 同左 | 同左 |
+| 学习率 | 基线 0.003，动作 0.001 | 0.001 | 0.001 |
+| batch | 128 | 128 | 256 |
+| 固定预算 | retrain 3 epoch / more 6 / lower-lr ×0.5 | 5 epoch | 150 epoch |
+| 其他 | grad clip 5，feature clip ±10，uniform 采样 | weight_decay 0.001，asym 1 | 条件化 kmeans6，父锚定 0.8 + taper 200–340（min 0.35） |
+| 目标 | 6 类标签 | log1p(分钟)，预测 expm1 后非负 | 循环，预测非负；cap 250 |
+
+全员统一：seed 42、`BASELINE_CPU_THREADS=1`、BLAS/OMP/MKL 单线程、numpy 1.26.4、CPU、无网络/无 SwanLab。固定 epoch 与固定超参；**禁止** `--save-best`、`--selection`、按公开验证挑 epoch。候选 checkpoint 总量 ≤64 MiB，单 `checkpoint.npz`，不携带数据或凭据。
+
+### 7.2 任务 A 的数据与训练细节
+
+- 训练 batch1 共 445 条，类别数：Ethanol 90、Ethylene 98、Ammonia 83、Acetaldehyde 30、Acetone 70、Toluene 74。
+- 公开验证 batch2 共 1,244 条，类别数：Ethanol 164、Ethylene 334、Ammonia 100、Acetaldehyde 109、Acetone 532、**Toluene 仅 5**。Toluene 的验证 F1 极不稳定，不得围绕这 5 条调参；报告中单独标注 support。
+- 输入只取 `inputs.features` 的 128 维，严格按平台特征编号顺序；`id`、`meta`、`answer` 不得进入模型。检查所有值有限。
+- pair/ethylene 头只在训练行上拟合；每类至少 20 条训练样本。within-sensor 头要求父已有 ethylene 头；v9 不启用 panel/log 头。
+- head-only 候选必须保持父 MLP、Adam、mean/scale 数组逐值不变，`steps/epochs` 不增加；训练报告如实记录 `head_only=true`、`requested_epochs=0` 和头的 `action/source_counts`。
+- 头的 5 折/留出验证只能在**训练行内部**做，不得使用公开验证集拟合或挑阈值。
+- 门禁：公开 Macro F1 绝对提升 ≥0.005；有足够支持（≥20）的类别 F1 降幅 ≤0.03。拒绝就保留父模型。
+- 防过拟合止损：如果 10 轮冒烟中出现连续 2 次 `fit_ethylene_head` 被拒（增益 <0.005），下一轮必须走 `retrain` 或 `keep`，不得继续链式拟合同一个头；实现方式可在 `sdk_runner.py` 的状态里按 `(action, train_sha256)` 记录拒绝次数，达到 2 后不再自动替换。
+
+### 7.3 任务 B 的数据与训练细节
+
+- 34 维输入；目标单位为分钟；B 必须带 `configs/labels-provenance.b.json`，状态为 `draft` 或 `approved`，不得从 RUL 静默推导健康标签。
+- 训练/验证按整根轴承或时间顺序隔离，样本 ID 不得重叠；不得把验证行混入训练。
+- 目标变换固定 `log1p`；预测时 `expm1` 还原并截断为非负。v9 不传 `--sqrt` / `--cbrt`。
+- 固定 5 epoch 短续训，lr 0.001、hidden 96、weight_decay 0.001、asym 1；不延长 epoch，不按验证最优 epoch 取检查点。
+- 分组报告：low/mid/high 的 RMSE、MAE、平均有符号误差、高估比例、support。训练侧分组边界（三等分）与验证侧分组边界分别标注，不能混用。
+- 门禁：总体 RMSE 相对改善 ≥1%；任一 support ≥20 的组 RMSE 恶化 ≤5%。不足 1% 或组退化超限就保留父模型。
+- 禁止方向：单轴承线性标定、`--units-aux`、`--rul-bucket-weights`、`--spectral-residual`、按公开验证挑 epoch；这些历史反例已在 `tasks/b-bearing/analysis/final-improvement.md` 记录。
+
+### 7.4 任务 C 的数据与训练细节
+
+- 24 维输入；工况列取最后三列 settings；KMeans6 的 centers、各簇 sensor mean/std **只在训练 settings 上拟合**，随 checkpoint 保存，验证集不参与。
+- 父锚定使用本轮实际父检查点的权重；不得嵌套锚定、不得对已条件化/已混合的父重复锚定；父已有条件化时沿用原锚点。
+- `--predict-cap 250` 是固定的绝对上限，不是按验证集挑的百分位；报告被截断的样本比例，并检查 low/mid 组 RMSE 是否退化。
+- 预测必须非负、有限；训练报告记录条件化方法、簇数、父锚定 alpha/taper、cap 值。
+- 门禁：RMSE 相对改善 ≥1%；NASA 求和与最大高估不得高于本轮父模型；support ≥20 的组不得超 5% 恶化。任一不满足就保留父模型。
+
+### 7.5 评测记录与 Reporting
+
+每轮至少记录：
+
+- 父/候选 checkpoint SHA、训练/验证 JSONL SHA、seed、stage、action、epochs、lr、batch、extra args；
+- 公开主指标与分组指标（A：accuracy、macro F1、逐类 F1/混淆矩阵、support；B：RMSE/MAE、low/mid/high；C：RMSE/MAE、NASA、max_overestimate、分组 RMSE）；
+- 门禁逐条原因、采纳/拒绝/保留决定、重复实验签名、真实模型 call_id；
+- 明确标注“本地公开验证”“平台试运行”“平台正式评测”，不得混用；失败候选如实保留，不得只报成功。
+
+### 7.6 明确禁止
+
+1. 用公开验证集训练、拟合标准化、挑 epoch 或挑阈值；
+2. 降低 A/B/C 门禁或用人工覆盖门禁；
+3. 把 UCI batch3–10 或其他隐藏近似数据用于训练或超参选择（只能做离线诊断并标注）；
+4. 把 `id`、`meta`、`answer` 或隐藏标签作为输入；
+5. v9 启用 `fit_log_mlp_head`、`fit_panel_head`、`--sqrt`、`--cbrt`；
+6. 改 seed、改网络宽度/结构而不做显式迁移与报告；
+7. 把本地公开指标写成平台成绩。
+
+### 7.7 每位队员的 Definition of Done
+
+- [ ] 从 `origin/integration/v9-20261124` 拉分支；
+- [ ] 只做本任务书列出的回退/保留改动；
+- [ ] 主测试与任务测试通过；
+- [ ] 10 轮 `sdk_smoke --full-data` 通过，报告已附；
+- [ ] 报告中无禁用动作/参数，门禁未被修改；
+- [ ] PR 描述包含改动文件、测试命令、关键轮次公开指标、是否触碰超参（应为“否”）。
