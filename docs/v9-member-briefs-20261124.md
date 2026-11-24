@@ -345,3 +345,14 @@ git push -u origin <你的分支>
 ### 10.1 本地 10 轮 A 冒烟说明
 
 v9 的 A 动作集合与 v6 完全一致，但本地 `sdk_smoke --task A --rounds 10 --full-data` 在**同一份数据**上会很快饱和在 0.9239（第 1 轮 retrain 0.9188、第 2 轮乙烯头 0.9239、第 3 轮 0.9238 被拒、之后 keep）。v6 平台后程能到 0.95+，依赖每个 stage 提供的新训练数据；因此下一次试运行必须结合每轮 `data_summary` 判断平台数据日程，不能把本地同数据 10 轮结果当作平台轨迹。
+
+### 10.2 镜像 v9 验收
+
+| 项目 | 值 |
+| --- | --- |
+| 镜像 | `aiplus-harness:v9` |
+| 镜像 ID | `sha256:51e775ae5df07cbcd199bf2c2adef8b74204642bfda627d9b995811aec689ef2` |
+| 归档 | `dist/v9-candidate-20261124/harness-sdk-v3rc.tar`（65,225,728 字节） |
+| 归档 SHA-256 | `686f2617a22f816747537e8c9df1257281721b897c4a4157ae4d212c33368a1a` |
+| 验收 | `project-unit`、`official-offline`、容器检查、A/B/C 全量三轮、`docker save/load` 全部通过 |
+| 状态 | `local_validation_passed_platform_unverified` |
