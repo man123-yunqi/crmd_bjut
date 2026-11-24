@@ -191,6 +191,7 @@ git push -u origin <你的分支>
 | 输入 | 128（16 传感器 × 8 特征） | 34 | 24（含 settings 三列） |
 | 网络 | 128→32 tanh→6 softmax | 34→96 tanh→1 | 24→32 tanh→1 |
 | 优化器 | Adam β=(0.9, 0.999), ε=1e-8 | 同左 | 同左 |
+| 损失 | softmax 交叉熵 | 均方误差（asym=1 即对称） | 均方误差 |
 | 学习率 | 基线 0.003，动作 0.001 | 0.001 | 0.001 |
 | batch | 128 | 128 | 256 |
 | 固定预算 | retrain 3 epoch / more 6 / lower-lr ×0.5 | 5 epoch | 150 epoch |
@@ -208,7 +209,7 @@ git push -u origin <你的分支>
 - head-only 候选必须保持父 MLP、Adam、mean/scale 数组逐值不变，`steps/epochs` 不增加；训练报告如实记录 `head_only=true`、`requested_epochs=0` 和头的 `action/source_counts`。
 - 头的 5 折/留出验证只能在**训练行内部**做，不得使用公开验证集拟合或挑阈值。
 - 门禁：公开 Macro F1 绝对提升 ≥0.005；有足够支持（≥20）的类别 F1 降幅 ≤0.03。拒绝就保留父模型。
-- 防过拟合止损：如果 10 轮冒烟中出现连续 2 次 `fit_ethylene_head` 被拒（增益 <0.005），下一轮必须走 `retrain` 或 `keep`，不得继续链式拟合同一个头；实现方式可在 `sdk_runner.py` 的状态里按 `(action, train_sha256)` 记录拒绝次数，达到 2 后不再自动替换。
+- 防过拟合止损：如果 10 轮冒烟中出现连续 2 次任一 head-only 动作（`fit_ethylene_head` / `fit_within_sensor_head`）被拒（增益 <0.005），下一轮必须走 `retrain` 或 `keep`，不得继续链式拟合同一个头；实现方式可在 `sdk_runner.py` 的状态里按 `(action, train_sha256)` 记录拒绝次数，达到 2 后不再自动替换。这条规则是为了避免 v8 第 4–8 轮连续乙烯头被拒、父模型卡在 0.899 的情况。
 
 ### 7.3 任务 B 的数据与训练细节
 
@@ -255,3 +256,18 @@ git push -u origin <你的分支>
 - [ ] 10 轮 `sdk_smoke --full-data` 通过，报告已附；
 - [ ] 报告中无禁用动作/参数，门禁未被修改；
 - [ ] PR 描述包含改动文件、测试命令、关键轮次公开指标、是否触碰超参（应为“否”）。
+
+### 7.8 共享文件与合并顺序（避免互相覆盖）
+
+- A/B/C 都可能改 `harness/actions.py` 和 `tests/test_harness.py`；请只改自己任务对应的段落，不要重构整个文件、不要改 `harness/gates.py`、`harness/llm.py` 或全局 DEFAULTS。
+- 队长按 **A → B → C** 顺序合并到 `integration/v9-20261124`；冲突时保留各自任务的选项/配置段落，C 的 cap250 必须保留。
+- 每个 PR 只允许一个任务范围；A/B 分支不要顺手改 C 的 cap，C 分支不要改 A/B 动作。
+
+### 7.9 队长合并前检查清单
+
+- [ ] A 的 `SDK_TRAINING_ACTIONS` 不再包含 `fit_log_mlp_head` / `fit_panel_head` / `fit_six_class_head` / `fit_sensor_gain_head`；
+- [ ] A 的 `sdk_runner.py` 没有 log/panel 自动替换，乙烯头替换条件与 v6 一致；
+- [ ] B 的配置和 `short_finetune` 都是 `--log1p`，全仓库没有 v9 动作/配置使用 `--sqrt` / `--cbrt`；
+- [ ] C 的 `condition_finetune` 仍包含 `--predict-cap 250`，且未新增验证集拟合参数；
+- [ ] 三份 10 轮全量冒烟报告均已附上，且无禁用动作；
+- [ ] `git diff` 中没有门禁阈值、seed、网络宽度、验证集内容或数据路径的改动。
