@@ -371,8 +371,8 @@ def main():
     parser.add_argument("--full-data", action="store_true")
     parser.add_argument("--image")
     parser.add_argument("--action", choices=("keep", "retrain", "retrain_lower_lr", "retrain_more_epochs",
-                                             "fit_ethylene_head", "fit_within_sensor_head", "fit_panel_head",
-                                             "fit_log_mlp_head", "short_finetune", "condition_finetune"),
+                                             "fit_ethylene_head", "fit_within_sensor_head",
+                                             "short_finetune", "condition_finetune"),
                         default="retrain")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()

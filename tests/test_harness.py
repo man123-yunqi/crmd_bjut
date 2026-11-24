@@ -205,44 +205,25 @@ class ActionTests(unittest.TestCase):
         self.assertEqual(second["extra_train_args"], ["--within-sensor-head", "--head-only"])
         self.assertIsNone(llm._validate({"recommended_action": second["name"]}))
 
-    def test_sdk_log_mlp_head_requires_full_sensor_layout_and_six_classes(self) -> None:
-        config = self.config()
-        config["actions"]["learning_rate"] = 0.001
-        paths = [f'[["key","features"],["index",{index}]]' for index in range(128)]
-        targets = np.repeat(np.arange(6), 20)
-        data = {"paths": paths, "y": targets}
-        head = actions.sdk_options(config, {}, data, CLASSES)["fit_log_mlp_head"]
-        self.assertEqual(head["epochs"], 0)
-        self.assertEqual(head["learning_rate"], 0.001)
-        self.assertEqual(head["extra_train_args"], ["--log-mlp-head", "--head-only"])
-        for bad in (
-            ({"paths": paths[::-1], "y": targets}),
-            ({"paths": paths, "y": targets[:-1]}),
-            ({"paths": paths, "y": np.repeat(np.arange(5), 20)}),
-        ):
-            self.assertNotIn("fit_log_mlp_head", actions.sdk_options(config, {}, bad, CLASSES))
-
-    def test_sdk_panel_head_requires_full_sensor_layout_and_both_parent_heads(self) -> None:
+    def test_sdk_v9_a_options_match_v6_and_exclude_new_heads(self) -> None:
         config = self.config()
         config["actions"]["learning_rate"] = 0.001
         paths = [f'[["key","features"],["index",{index}]]' for index in range(128)]
         targets = np.repeat(np.arange(6), 20)
         data = {"paths": paths, "y": targets}
         parent = {"learning_rate": 0.003, "pair_head": {"format": "x"}, "ethylene_head": {"format": "x"}}
-        head = actions.sdk_options(config, parent, data, CLASSES)["fit_panel_head"]
-        self.assertEqual(head["epochs"], 0)
-        self.assertEqual(head["learning_rate"], 0.001)
-        self.assertEqual(head["extra_train_args"], ["--panel-head", "--head-only"])
-        for bad in (
-            ({"pair_head": {"format": "x"}}, data),
-            ({"ethylene_head": {"format": "x"}}, data),
-            (parent, {"paths": paths[::-1], "y": targets}),
-            (parent, {"paths": paths, "y": targets[:-1]}),
-            (parent, {"paths": paths, "y": np.repeat(np.arange(5), 20)}),
-        ):
-            self.assertNotIn("fit_panel_head", actions.sdk_options(config, bad[0], bad[1], CLASSES))
+        options = actions.sdk_options(config, parent, data, CLASSES)
+        self.assertNotIn("fit_log_mlp_head", options)
+        self.assertNotIn("fit_panel_head", options)
+        self.assertIn("fit_ethylene_head", options)
+        self.assertIn("fit_within_sensor_head", options)
+        self.assertEqual(set(options) - set(actions.ACTIONS),
+                         {"fit_ethylene_head", "fit_within_sensor_head"})
+        self.assertEqual(actions.SDK_TRAINING_ACTIONS,
+                         actions.TRAINING_ACTIONS + ("fit_ethylene_head", "fit_within_sensor_head",
+                                                     "short_finetune", "condition_finetune"))
 
-    def test_sdk_b_short_finetune_uses_sqrt_and_preserves_wider_parent(self) -> None:
+    def test_sdk_b_short_finetune_uses_log1p_and_preserves_wider_parent(self) -> None:
         config = self.config()
         config.update(profile="B")
         config["actions"]["learning_rate"] = 0.001
@@ -251,9 +232,9 @@ class ActionTests(unittest.TestCase):
                 action = actions.sdk_options(config, {"hidden": hidden}, {}, [])["short_finetune"]
                 self.assertEqual(action["epochs"], 5)
                 self.assertEqual(action["learning_rate"], 0.001)
-                self.assertEqual(action["extra_train_args"], ["--hidden", expected, "--sqrt",
+                self.assertEqual(action["extra_train_args"], ["--hidden", expected, "--log1p",
                                                              "--weight-decay", "0.001", "--asym", "1"])
-                self.assertNotIn("--log1p", action["extra_train_args"])
+                self.assertNotIn("--sqrt", action["extra_train_args"])
                 self.assertNotIn("--save-best", action["extra_train_args"])
                 self.assertNotIn("--selection", action["extra_train_args"])
 

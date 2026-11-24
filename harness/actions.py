@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
-
 from .config import profile_config
 
 ACTIONS = (
@@ -19,8 +17,8 @@ ACTIONS = (
 TRAINING_ACTIONS = ("retrain", "retrain_lower_lr", "retrain_more_epochs")
 
 
-SDK_TRAINING_ACTIONS = TRAINING_ACTIONS + ("fit_ethylene_head", "fit_within_sensor_head", "fit_panel_head",
-                                           "fit_log_mlp_head", "short_finetune", "condition_finetune")
+SDK_TRAINING_ACTIONS = TRAINING_ACTIONS + ("fit_ethylene_head", "fit_within_sensor_head",
+                                           "short_finetune", "condition_finetune")
 
 
 def canonical(name: Any, allowed=ACTIONS) -> str | None:
@@ -84,33 +82,13 @@ def sdk_options(config: dict[str, Any], parent_meta: dict, train: dict, classes:
                     "mechanism": "在已有乙醇/乙烯头上，再拟合每传感器内部 8 特征的相对响应校正，保留 MLP、Adam 与旧头。",
                     "risk": "要求父已有乙烯头；仍不改善 Toluene 低支持问题，公开验证曾出现误改 1 条，隐藏集收益不保证。",
                 }
-            paths = train.get("paths", [])
-            expected_paths = [f'[["key","features"],["index",{index}]]' for index in range(128)]
-            all_counts = np.bincount(np.asarray(train["y"], dtype=int), minlength=len(classes)) if len(train["y"]) else np.zeros(len(classes), dtype=int)
-            if (len(classes) == 6 and paths == expected_paths and all_counts.shape == (6,)
-                    and all_counts.min() >= 20):
-                options["fit_log_mlp_head"] = {
-                    "name": "fit_log_mlp_head", "epochs": 0, "learning_rate": 0.001,
-                    "extra_train_args": ["--log-mlp-head", "--head-only"],
-                    "mechanism": "在当前训练批次上训练一个带符号对数输入的 128-32-6 小 MLP；父模型不确定而该头置信且间隔足够时改判。保留父 MLP、Adam 和原校正头。",
-                    "risk": "该头在公开漂移批次上提升明显，饱和失真场景可能小幅变差；仍须本轮公开验证过 +0.005 门禁。",
-                }
-            if (len(classes) == 6 and paths == expected_paths and all_counts.shape == (6,)
-                    and all_counts.min() >= 20 and parent_meta.get("ethylene_head")
-                    and parent_meta.get("pair_head")):
-                options["fit_panel_head"] = {
-                    "name": "fit_panel_head", "epochs": 0, "learning_rate": 0.001,
-                    "extra_train_args": ["--panel-head", "--head-only"],
-                    "mechanism": "把 16 个传感器交错分成四组，每组用带符号对数、传感器内相对响应和传感器间同类相对响应拟合六类判别器；只有四组一致支持改判时才交换乙醇/乙烯概率。",
-                    "risk": "要求父已有乙醇/乙烯与乙醇/乙醛校正头；改判只发生在父模型首选为乙醇或乙烯的样本。公开集曾参与方案比较，饱和压力场景增益很小，仍需本轮门禁实测。",
-                }
     elif task == "B":
         short = {
             "name": "short_finetune", "epochs": 5, "learning_rate": 0.001,
-            "extra_train_args": ["--hidden", str(max(96, parent_meta.get("hidden", 96))), "--sqrt",
+            "extra_train_args": ["--hidden", str(max(96, parent_meta.get("hidden", 96))), "--log1p",
                                  "--weight-decay", "0.001", "--asym", "1"],
-            "mechanism": "固定5个 epoch 的短续训，目标使用 sqrt(RUL) 变换；不按验证最优 epoch 截取。",
-            "risk": "sqrt 变换来自官方基线短续训对照，隐藏阶段收益仍需本轮父与授权验证重测。",
+            "mechanism": "固定5个 epoch 的短续训，目标使用 v6 已验证的 log1p(RUL) 变换；不按验证最优 epoch 截取。",
+            "risk": "公开验证上 sqrt 曾更低但隐藏集回退；v9 固定使用 log1p，不在验证集上换目标变换。",
         }
         options["short_finetune"] = short
     elif task == "C" and len(train["paths"]) == 24:

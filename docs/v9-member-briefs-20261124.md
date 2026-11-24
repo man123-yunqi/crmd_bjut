@@ -317,3 +317,27 @@ git push -u origin <你的分支>
 | cumulative | 445 / 1586 | 2031 / 161 | 2192 / 197 |
 
 结论：harness **不会自动累积历史训练数据**，它严格使用平台本轮提供的 `train.jsonl`。因此平台如果只给当前 batch，模型就会只在该 batch 上续训；如果给累积 batch，才会看到历史数据。v9 的动作策略必须以此为前提，下一次试运行先用 `data_summary` 确认平台日程。
+
+## 10. 队长已完成的 v9 回退（2026-11-24）
+
+为避免等待，队长已在 `integration/v9-20261124` 直接完成 A/B 回退，队员现在只需复核自己负责的任务，不需要重复改代码：
+
+- A：`SDK_TRAINING_ACTIONS` 恢复 v6；删除 `fit_log_mlp_head` / `fit_panel_head` 选项和自动替换；保留 `retrain` 与乙烯头替换。
+- B：`short_finetune` 与 `configs/harness-b.member.json` 恢复 `--log1p`；v9 动作不再传 `--sqrt` / `--cbrt`。
+- C：保留条件化 + taper + `--predict-cap 250`，未改门禁。
+- 数据日程日志：每轮 `data_summary` 记录 `train_rows`、`validation_rows`、类计数/目标统计、数据 SHA。
+
+验证结果：
+
+| 项目 | 结果 |
+| --- | --- |
+| 主测试 | 114 项通过 |
+| A 任务/基线测试 | 11 + 9 项通过 |
+| B 任务测试 | 13 项通过（2 skip） |
+| C 任务测试 | 34 项通过 |
+| 全量预检 | `captain_preflight.py --full-data` 通过 |
+| A 预检动作 | `retrain` 采纳 → `fit_ethylene_head` 采纳，无 log/panel |
+| B 预检动作 | `short_finetune --log1p` 采纳，第二轮 -1.55% 被拒 |
+| C 预检动作 | `condition_finetune + cap250` 采纳，后续 +0.32% 被拒 |
+
+队员复核重点：只检查自己任务的动作/配置/测试是否与本节一致；若发现差异，开小 PR 修正，不要重新引入新头或 sqrt。

@@ -542,11 +542,12 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(any(item["step"] == "action_substitution"
                             for item in self.rnd.decision["local_fallbacks"]))
 
-    def test_b_plain_retrain_switches_to_sqrt_short_finetune(self):
+    def test_b_plain_retrain_switches_to_log1p_short_finetune(self):
         self.configure_b(action="retrain")
         self.run_bridge(before_metrics={"rmse": 700.0}, after_metrics={"rmse": 650.0})
         self.assertEqual(self.rnd.decision["action"]["name"], "short_finetune")
-        self.assertIn("--sqrt", self.rnd.decision["action"]["extra_train_args"])
+        self.assertIn("--log1p", self.rnd.decision["action"]["extra_train_args"])
+        self.assertNotIn("--sqrt", self.rnd.decision["action"]["extra_train_args"])
         self.assertTrue(any(item["step"] == "action_substitution"
                             for item in self.rnd.decision["local_fallbacks"]))
 

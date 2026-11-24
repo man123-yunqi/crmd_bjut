@@ -339,9 +339,6 @@ def train(rnd):
     gas_batch = None
     if rnd.dataset_key == "A":
         gas_batch = _gas_training_batch(saved, data_hashes["train_sha256"], dataset, reference, config, profile["classes"])
-        for head in ("panel_head", "log_mlp_head"):
-            if (parent_meta.get(head) or {}).get("train_sha256") == data_hashes["train_sha256"]:
-                options.pop("fit_" + head, None)
     signatures, pair_head_rule = _training_signatures(
         options, config, before, dataset, profile.get("classes", []), rnd.parent.checkpoint_sha256, data_hashes,
     )
@@ -377,29 +374,17 @@ def train(rnd):
     if (rnd.dataset_key == "B" and action["name"] in actions.TRAINING_ACTIONS
             and "short_finetune" in options and "short_finetune" not in rejected_actions):
         fallbacks.append({"step": "action_substitution",
-                          "reason": "B 普通重训改用已验证的 5 epoch sqrt 短续训，避免长程重训过拟合公开验证"})
+                          "reason": "B 普通重训改用已验证的 5 epoch log1p 短续训，避免长程重训过拟合公开验证"})
         action = options["short_finetune"]
     if action["name"] in actions.TRAINING_ACTIONS:
         parent_f1 = (before.get("metrics") or {}).get("macro_f1")
         strong_gas_parent = (isinstance(parent_f1, (int, float))
                              and parent_f1 >= float(config.get("actions", {}).get("head_min_parent_f1", 0.85)))
-        new_gas_drift = new_shift and new_shift["drifted"]
-        gas_pair_confusion = pair_head_rule and pair_head_rule["enabled"]
         if (rnd.dataset_key == "C" and not parent_meta.get("condition_normalization")
                 and "condition_finetune" in options):
             fallbacks.append({"step": "action_substitution",
                               "reason": "C 未条件化父：普通重训尾部风险不可接受，改用已验证的 condition_finetune"})
             action = options["condition_finetune"]
-        elif ("fit_log_mlp_head" in options and "fit_log_mlp_head" not in rejected_actions
-              and "log_mlp_head" not in parent_meta):
-            fallbacks.append({"step": "action_substitution",
-                              "reason": "A 尚无 signed-log MLP 校正头：优先拟合该头以提升跨批次漂移下的弱类别"})
-            action = options["fit_log_mlp_head"]
-        elif ("fit_panel_head" in options and "fit_panel_head" not in rejected_actions
-              and (strong_gas_parent or new_gas_drift or gas_pair_confusion)):
-            fallbacks.append({"step": "action_substitution",
-                              "reason": "A 已有双校正头且父模型足够强/存在混淆或新增漂移：优先尝试四组面板一致改判"})
-            action = options["fit_panel_head"]
         elif (rnd.dataset_key == "A" and not parent_meta.get("ethylene_head")
               and "fit_ethylene_head" in options and strong_gas_parent):
             fallbacks.append({"step": "action_substitution",

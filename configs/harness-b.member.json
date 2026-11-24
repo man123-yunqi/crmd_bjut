@@ -9,7 +9,7 @@
     "validation": "../../竞赛训练包/cpu-b-rul-20261110-v1/public/validation.jsonl"
   },
   "label_provenance": "configs/labels-provenance.b.json",
-  "extra_train_args": ["--hidden", "96", "--sqrt", "--weight-decay", "0.001"],
+  "extra_train_args": ["--hidden", "96", "--log1p", "--weight-decay", "0.001"],
   "drift": {
     "psi_threshold": 0.2,
     "ks_threshold": 0.2,
