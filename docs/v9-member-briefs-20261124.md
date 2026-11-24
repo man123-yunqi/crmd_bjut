@@ -271,3 +271,28 @@ git push -u origin <你的分支>
 - [ ] C 的 `condition_finetune` 仍包含 `--predict-cap 250`，且未新增验证集拟合参数；
 - [ ] 三份 10 轮全量冒烟报告均已附上，且无禁用动作；
 - [ ] `git diff` 中没有门禁阈值、seed、网络宽度、验证集内容或数据路径的改动。
+
+## 8. GitHub 参考与可借鉴做法
+
+以下仓库是公开的相近问题实现。**只借鉴评测/训练协议，不直接复制模型或数据**；任何外部数据都不得进入 v9 训练。
+
+| 仓库 | 关键做法 | 对本队的用法 |
+| --- | --- | --- |
+| [SuperAIfuture/gas-sensor-drift-diagnostics](https://github.com/SuperAIfuture/gas-sensor-drift-diagnostics) | UCI batch1–6 为源、batch7–10 为目标；batch-6 选择和 rolling 选择都只用源批次；目标标签不参与拟合和候选选择；固定种子与分区 | A：增加“训练侧时间留出”诊断，候选先过训练侧留出，再过官方公开门禁 |
+| [KKK-cell441/rul-evaluation-star](https://github.com/KKK-cell441/rul-evaluation-star) | 评测协议本身会放大/缩小成绩；随机 60/20/20、80/10/10、时间块 70/15/15 的 split sensitivity；validation-bearing 轮换；8 个固定种子；全局/逐样本归一化对照 | B：增加整轴承留出/轮换诊断，报告均值与方差；不要用单一公开 split 选模型 |
+| [Thanatosc/gas-sensor-reference-panel](https://github.com/Thanatosc/gas-sensor-reference-panel) | 参考面板输出重校准可能出现反转和误差放大；没有通用的安全参考数量；源拟合与测试集固定 | A：面板/校正头必须保守；v9 删除 log/panel 主路径是有依据的 |
+| [thebrownkidd/Jet-Engine-Simulation-Project](https://github.com/thebrownkidd/Jet-Engine-Simulation-Project) | 按工况做归一化、发动机/轴承整组切分、预测有界；轴承是突发失效，稳态退化假设不总成立 | C：条件化只在训练侧拟合；B：不要假设稳态退化，单轴承标定不可迁移 |
+| [sindhuja-tiwari/Predictive-Maintenance-Remaining-Useful-Life-Estimation](https://github.com/sindhuja-tiwari/Predictive-Maintenance-Remaining-Useful-Life-Estimation) | RUL 目标在 125 循环处截断；NASA 非对称分数；传感器筛选 | C：cap 与 NASA/最大高估门禁的同类做法 |
+| [asgard-ai-platform/skills（rul-tutorial.md）](https://github.com/asgard-ai-platform/skills/blob/main/mfg-predictive-maintenance/references/rul-tutorial.md) | 归一化只在训练集拟合；RUL cap 125；常量传感器剔除 | C：训练侧统计量与 cap 的理由 |
+| [facebookresearch/DomainBed](https://github.com/facebookresearch/DomainBed) | 训练域验证选择模型，避免用目标域/测试域调参 | 全部任务：禁止用公开验证反复挑超参 |
+| [abob7/gas-drift](https://github.com/abob7/gas-drift) | batch1→batch2–10 与增量 batch 两种协议；KD/DRCA | A：批次日评测的参照；v9 不引入 KD/DRCA |
+| [TYaDream/Metric_Drift_Compensation_Network](https://github.com/TYaDream/Metric_Drift_Compensation_Network) | 少样本度量网络处理电子鼻漂移，按训练/测试月份划分 | A：后续可研究的漂移方法，不进入 v9 |
+
+### 8.1 由参考仓库得到的 v9 具体补充
+
+1. **A 增加训练侧时间留出诊断（不改变官方门禁）**：按 `meta.source_index` 把 batch1 的时间后 20% 作为训练侧留出，头拟合只用前 80%。候选只有同时满足“训练侧留出 Macro F1 不降”和“官方公开验证 +0.005”才接受。这样可以直接发现“公开验证涨、时间外推不涨”的头，避免重复 v8 的轨迹问题。
+2. **B 增加整轴承留出/轮换诊断**：在训练侧按整根轴承做 leave-one-bearing-out 或 validation-bearing offset 1/2/3，报告 log1p 短续训的 RMSE 均值/方差与 low/mid/high 分组；该诊断只用于稳定性检查，不用于挑 epoch。
+3. **C 增加工况簇支持检查**：报告每个 KMeans 簇的训练/验证支持数、各簇 RMSE、长 RUL 尾部最大高估；训练侧统计量只拟合一次，验证集不参与。
+4. **全员**：参考 DomainBed 的 source-validation 规则，任何“在公开验证上多试几次挑最好”的做法都禁止；公开验证只作为一次性门禁，不作为超参搜索集。
+
+> 这些诊断是“看清是否过拟合”的工具，不是新的调参手段；诊断结果不改变门禁，也不得据此反复改超参。
