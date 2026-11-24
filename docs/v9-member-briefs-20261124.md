@@ -356,3 +356,120 @@ v9 的 A 动作集合与 v6 完全一致，但本地 `sdk_smoke --task A --round
 | 归档 SHA-256 | `686f2617a22f816747537e8c9df1257281721b897c4a4157ae4d212c33368a1a` |
 | 验收 | `project-unit`、`official-offline`、容器检查、A/B/C 全量三轮、`docker save/load` 全部通过 |
 | 状态 | `local_validation_passed_platform_unverified` |
+
+## 11. 算法优化方向（v9 试运行确认后再做）
+
+前提：v9 先回到 v6 水平（A 0.835、B 359、C 53.1 或更好），并确认平台每轮是 current-only 还是 cumulative。以下方向 **不要和 v9 回退混在一起**，一次只做一个，且必须先过训练侧留出/整组留出，再看公开门禁。
+
+### 11.1 优先级总表
+
+| 优先级 | 方向 | 预期收益 | 风险/成本 | 验证方式 |
+| --- | --- | --- | --- | --- |
+| P0 | A/B 父锚定预测混合 | 防止新批次/新头把 v6 水平拉回去 | 低/中 | 训练侧时间留出、整轴承留出 |
+| P0 | 最差阶段/最差组选模 | 直接对齐官方 20% 最差阶段权重 | 低/低 | 已见 stage 的跨阶段指标 |
+| P1 | A 类别先验/长尾校正 | Macro F1，尤其稀有类 | 中/低 | batch1 时间留出 + batch2 门禁 |
+| P1 | A 漂移特征重加权/传感器增广 | 跨批次泛化 | 中/中 | 按时间/传感器整组留出 |
+| P1 | B 整轴承分组训练 + 跨轴承校准 | low/mid/high 最差组 | 中/中 | leave-one-bearing-out / offset 1/2/3 |
+| P2 | C 工况专家/簇级混合 + 训练侧 cap | 工况相关 RMSE、长尾 | 中/高 | engine/FD 子集、工况簇留出 |
+| P2 | 小集成/正则化 | 方差、稳健性 | 中/中 | 多 seed 均值/方差 |
+| P3 | 架构加宽/激活/优化器 | 不确定 | 高/中 | 源域留出，最后才试 |
+
+### 11.2 P0：A/B 父锚定预测混合
+
+C 已有 `parent_blend`：预测 = α·新模型 + (1−α)·父模型。A/B 目前没有。
+
+做法：
+
+- A/B checkpoint 保存父网络权重（A 约 130 KB，B 约 36 KB，远低于 64 MB）。
+- A 混合概率：`p = α·p_new + (1−α)·p_parent`；B 混合预测：`y = α·y_new + (1−α)·y_parent`。
+- α 只在**训练侧留出**上选，不看公开验证；A 用 batch1 时间后 20%，B 用整根留出轴承。
+- 可选：父模型不确定时 α 低、父模型强时 α 高；不要用公开验证动态调 α。
+
+验收：同父、同数据、同 seed，对比 α∈{0.3,0.5,0.7,0.9}；训练侧留出不降、公开门禁通过、最差组不退化。
+
+### 11.3 P0：最差阶段/最差组选模
+
+官方分数 = 平均阶段提升 80% + 最差阶段提升 20%。当前 harness 主要看当前 stage 的平均指标。
+
+做法：
+
+- 保存每个候选在已见 stage/组上的指标。
+- 最终选模规则：
+  1. 最差 stage/组不降；
+  2. 平均提升达到门槛；
+  3. 同分时选更接近 v6 父模型的候选。
+- A 用逐类 F1 + 最差类；B 用 low/mid/high 最差组；C 用工况簇/长尾最差组。
+
+验收：用已见 stage 的指标回放，确认新规则不会让最差阶段变差；不改变现有门禁。
+
+### 11.4 P1：A 类别先验/长尾校正
+
+训练/验证类别比例差异极大：Acetone 训练 70、验证 532；Toluene 训练 74、验证只有 5。Macro F1 对稀有类敏感。
+
+可试：
+
+- class-balanced loss / logit adjustment：按训练类频率给损失或 logits 加权；
+- mild class weights：不要用强 balanced sampling（v6 早期 balanced 在公开验证上被拒）；
+- 不要围绕 Toluene 的 5 条调参，只作为报告项。
+
+验收：batch1 时间后 20% 留出 + batch2 门禁；稀有类召回提升、其他类不降。
+
+### 11.5 P1：A 漂移特征重加权 / 传感器增广
+
+UCI 的 16 个传感器漂移程度不同。参考 `SuperAIfuture/gas-sensor-drift-diagnostics` 的 feature-distance reweighting / temporal validation，但只在源域做。
+
+可试：
+
+- 计算训练侧各传感器/特征的 PSI/KS，给高漂移特征降权或剔除；
+- 传感器增益/偏移增广：训练时对每个传感器加 ±5–10% 增益、±3–5% 偏移；
+- 只在训练集做增广，验证集保持原始分布。
+
+风险：v7 的 sensor-gain 头类似思路但过拟合；这里改的是基座训练数据增广，不是新增校正头，且必须过训练侧留出。
+
+### 11.6 P1：B 整轴承分组训练 + 跨轴承校准
+
+B 的误差主要是 high 组低估，单轴承标定不迁移。
+
+可试：
+
+- group-balanced loss：low/mid/high 或按训练分位数分组，给最差组更高权重；
+- 跨轴承偏差校准：在多个训练轴承上拟合简单线性/分位数修正，留出整根轴承验证；不要用单根 Bearing3_3 标定；
+- 多 seed 短续训平均：3 个 log1p 5-epoch 模型平均，降低方差；
+- 固定 log1p，不回到 sqrt。
+
+验收：leave-one-bearing-out / validation-bearing offset 1/2/3；报告 mean/std RMSE 与最差组。
+
+### 11.7 P2：C 工况专家 / 簇级混合 + 训练侧 cap
+
+C 现在是一个全局 MLP + 条件归一化 + 父锚定。
+
+可试：
+
+- per-condition experts：6 个 KMeans 簇各训练一个小模型，或 mixture-of-experts 按簇加权；
+- 簇级 α/taper：低支持簇更靠近父模型；
+- 训练侧 cap：固定 250 改为训练侧分位数（如 99%）的软 cap，减少对真实长 RUL 的硬截断；
+- engine/FD 子集留出，避免同发动机泄漏。
+
+验收：各簇 support、簇内 RMSE、NASA、最大高估；低支持簇回退父锚点。
+
+### 11.8 P2：小集成 / 正则化
+
+- 3-seed 小集成：A 平均概率、B/C 平均预测；模型很小，CPU 可承受；需要 checkpoint/loader 支持多组权重。
+- weight decay / input noise / dropout：A/C 目前没有 weight decay；只在源域留出上试 mild 正则，不要用公开验证挑。
+- 不做大的架构搜索；B 加宽到 128 已证明恶化，A/C 先试 64 宽即可。
+
+### 11.9 不建议现在做
+
+- 再引入 `fit_log_mlp_head`、`fit_panel_head`、`six_class_head`、`sensor_gain_head`；
+- B 用 sqrt/cbrt；
+- 单轴承线性标定、`--save-best`/`--selection` 按公开验证挑 epoch；
+- 用 UCI batch3–10 训练或调超参（只能做离线诊断）；
+- 在公开验证上反复试候选。
+
+### 11.10 实施顺序
+
+1. 先做 P0 两项（A/B 父锚定混合 + 最差阶段选模），不改变基座模型，风险最低。
+2. 等 v9 试运行的 `data_summary` 确认平台是 current-only 还是 cumulative：
+   - cumulative → 跨 batch 域泛化/持续学习；
+   - current-only → 父锚定混合和 EWC/小学习率续训更重要。
+3. 再做 A 的长尾/漂移特征和 B 的整轴承分组；C 的工况专家放最后。
