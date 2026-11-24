@@ -296,3 +296,24 @@ git push -u origin <你的分支>
 4. **全员**：参考 DomainBed 的 source-validation 规则，任何“在公开验证上多试几次挑最好”的做法都禁止；公开验证只作为一次性门禁，不作为超参搜索集。
 
 > 这些诊断是“看清是否过拟合”的工具，不是新的调参手段；诊断结果不改变门禁，也不得据此反复改超参。
+
+## 9. 数据日程日志（2026-11-24 已实现）
+
+`sdk_runner` 现在每轮都会在 `decision` 和候选 `change_summary` 中写入 `data_summary`：
+
+- `train_rows`、`validation_rows`、`feature_count`；
+- `train_sha256`、`validation_sha256`；
+- A 的 `train_class_counts` / `validation_class_counts`；
+- B/C 的 target 均值/最小/最大/分位数与 low/mid/high 组计数；
+- 若 start frame 提供 `stage_id` / `dataset_version`，一并记录。
+
+下一次试运行可直接从每轮 `change_summary` 的 `data={...}` 判断平台是“只给当前 batch”还是“累积 batch”，不需要再猜。
+
+本地 stage-aware 回放（UCI batch3–5 仅作 stage 代理，不参与训练/调参）：
+
+| 日程 | round1 train/val | round2 train/val | round3 train/val |
+| --- | --- | --- | --- |
+| current-only | 445 / 1586 | 1586 / 161 | 161 / 197 |
+| cumulative | 445 / 1586 | 2031 / 161 | 2192 / 197 |
+
+结论：harness **不会自动累积历史训练数据**，它严格使用平台本轮提供的 `train.jsonl`。因此平台如果只给当前 batch，模型就会只在该 batch 上续训；如果给累积 batch，才会看到历史数据。v9 的动作策略必须以此为前提，下一次试运行先用 `data_summary` 确认平台日程。

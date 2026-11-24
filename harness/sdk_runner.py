@@ -12,6 +12,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from . import actions, baseline, drift, gates, llm, state
 from .config import DEFAULTS, _merge
 from .dataset import read_jsonl
@@ -204,6 +206,54 @@ def _history_preview(history: list[dict]) -> list[dict]:
     return [{key: item[key] for key in keys if key in item} for item in history[-10:]]
 
 
+def _data_summary(dataset: dict, validation: dict, data_hashes: dict, profile: dict, rnd) -> dict:
+    """Record what data this round actually saw; never include labels as model inputs."""
+    summary = {
+        "round_index": int(rnd.round_index),
+        "train_rows": int(len(dataset["y"])),
+        "validation_rows": int(len(validation["y"])),
+        "feature_count": int(len(dataset["paths"])),
+        "train_sha256": data_hashes["train_sha256"],
+        "validation_sha256": data_hashes["validation_sha256"],
+    }
+    stage_id = None
+    dataset_version = None
+    for source in (getattr(rnd, "frame", None), getattr(rnd, "task", None)):
+        if not isinstance(source, dict):
+            continue
+        if stage_id is None and isinstance(source.get("stage_id"), str):
+            stage_id = source["stage_id"]
+        if dataset_version is None and type(source.get("dataset_version")) is int:
+            dataset_version = source["dataset_version"]
+    if stage_id is not None:
+        summary["stage_id"] = stage_id
+    if dataset_version is not None:
+        summary["dataset_version"] = dataset_version
+    if profile.get("task") == "classification":
+        classes = list(profile.get("classes") or [])
+        summary["train_class_counts"] = np.bincount(
+            np.asarray(dataset["y"], dtype=int), minlength=len(classes)).tolist()
+        summary["validation_class_counts"] = np.bincount(
+            np.asarray(validation["y"], dtype=int), minlength=len(classes)).tolist()
+    else:
+        train_y = np.asarray(dataset["y"], dtype=np.float64)
+        valid_y = np.asarray(validation["y"], dtype=np.float64)
+        boundaries = np.quantile(train_y, [1 / 3, 2 / 3]) if len(train_y) else np.asarray([0.0, 0.0])
+        summary["train_target"] = {
+            "count": int(len(train_y)), "mean": float(train_y.mean()), "min": float(train_y.min()),
+            "max": float(train_y.max()), "p33": float(boundaries[0]), "p67": float(boundaries[1]),
+        }
+        summary["validation_target"] = {
+            "count": int(len(valid_y)), "mean": float(valid_y.mean()), "min": float(valid_y.min()),
+            "max": float(valid_y.max()),
+        }
+        summary["train_group_counts"] = np.bincount(
+            np.searchsorted(boundaries, train_y, side="left"), minlength=3).tolist()
+        summary["validation_group_counts"] = np.bincount(
+            np.searchsorted(boundaries, valid_y, side="left"), minlength=3).tolist()
+    return summary
+
+
 def _training_signatures(options, config, before, dataset, classes, parent_sha, data_hashes):
     signatures = {}
     pair_head = None
@@ -283,6 +333,9 @@ def train(rnd):
         options.pop("rollback", None)
     data_hashes = {name: state.checkpoint_sha256(path) for name, path in (
         ("train_sha256", rnd.data.train_path), ("validation_sha256", rnd.data.validation_path))}
+    validation_dataset = read_jsonl(rnd.data.validation_path, profile["task"], profile.get("classes", []))
+    data_summary = _data_summary(dataset, validation_dataset, data_hashes, profile, rnd)
+    data_note = " data=" + json.dumps(data_summary, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     gas_batch = None
     if rnd.dataset_key == "A":
         gas_batch = _gas_training_batch(saved, data_hashes["train_sha256"], dataset, reference, config, profile["classes"])
@@ -305,7 +358,7 @@ def train(rnd):
                 "data_sha256": data_hashes, "min_group_support": min_group_support,
                 "local_diagnostics": before, "local_evaluation_error": initial_error, "drift": shift,
                 "available_actions": options, "rejected_training_actions": rejected_actions,
-                "recent_local_decisions": recent_decisions,
+                "recent_local_decisions": recent_decisions, "data_summary": data_summary,
                 "history": _history_preview(history), "has_previous_checkpoint": previous_id is not None}
     new_shift = None
     if gas_batch:
@@ -420,7 +473,7 @@ def train(rnd):
                 # RPC 错误保持传播；只对提交前的本地预算预检降级。
                 submitted = rnd.submit_candidate(
                     candidate, hypothesis=hypothesis,
-                    change_summary="在本轮平台父检查点上续训；预测代码、配置与真实训练历史一同保存。",
+                    change_summary="在本轮平台父检查点上续训；预测代码、配置与真实训练历史一同保存。" + data_note,
                     configuration={"action": action, "extra_train_args": config["extra_train_args"],
                                    "parent_checkpoint_sha256": rnd.parent.checkpoint_sha256},
                     seed=parent_meta["seed"], checkpoint_paths=["checkpoint.npz"],
@@ -456,10 +509,11 @@ def train(rnd):
             fallbacks.append({"step": "rollback_evaluation", "reason": error})
 
     change_summary = ("已基于平台父检查点完成真实续训并提交候选。" if submitted else
-                      "未上线新模型；保留父模型或核验可恢复的历史产物。")
+                      "未上线新模型；保留父模型或核验可恢复的历史产物。") + data_note
     selection_evidence = {
         "allowed_artifact_ids": eligible, "parent_artifact_id": rnd.parent.artifact_id,
         "hypothesis": hypothesis, "action": action, "local_safety_gate": local_gate,
+        "data_summary": data_summary,
         "min_group_support": min_group_support,
         "local_parent_diagnostics": before, "local_candidate_diagnostics": local_after,
         "condition_risk_gate": risk_gate,
@@ -493,6 +547,7 @@ def train(rnd):
               "parent_checkpoint_sha256": rnd.parent.checkpoint_sha256,
               "selected_artifact_id": selected, "decision": decision,
               "hypothesis": hypothesis, "reason": reason, "action": action,
+              "data_summary": data_summary,
               "experiment_signature": experiment_signature, "repeat_of_round": repeat_of_round,
               "pair_head": pair_head, "diagnosis": diagnosis, "local_safety_gate": local_gate,
               "platform_gate": host_gate, "local_parent_diagnostics": before,

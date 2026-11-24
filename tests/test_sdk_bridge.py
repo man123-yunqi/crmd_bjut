@@ -557,6 +557,18 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(any(item["step"] == "action_substitution"
                             for item in self.rnd.decision["local_fallbacks"]))
 
+    def test_round_records_data_schedule_summary(self):
+        self.configure_a_head(0.92)
+        self.run_bridge(before_metrics={"macro_f1": 0.92}, after_metrics={"macro_f1": 0.925})
+        summary = self.rnd.decision["data_summary"]
+        self.assertEqual(summary["train_rows"], 120)
+        self.assertEqual(summary["validation_rows"], 120)
+        self.assertEqual(summary["feature_count"], 1)
+        self.assertEqual(summary["train_class_counts"], [20] * 6)
+        self.assertEqual(summary["validation_class_counts"], [20] * 6)
+        self.assertEqual(len(summary["train_sha256"]), len("sha256:") + 64)
+        self.assertIn("data=", self.rnd.submitted["change_summary"])
+
     def test_a_weak_parent_keeps_full_retrain(self):
         self.configure_a_head(0.72)
         self.run_bridge(before_metrics={"macro_f1": 0.72}, after_metrics={"macro_f1": 0.90})
