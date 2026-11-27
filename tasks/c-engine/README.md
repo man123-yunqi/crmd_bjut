@@ -406,3 +406,10 @@ settings 列条件化之后，我们又试了加宽隐藏层，结论是**收益
 零填充迁移用 `experiments/widen_checkpoint.py`（--input/--output/--hidden 128）：把 w1/w2/b1 与 Adam 矩按列/行补零，迁移后前向与原子模型逐位一致，再用 baselines.train --resume 继续训练。
 
 **决策**：本轮不替换主候选。原因：① widen128 只跑过一次，未做同配置二次确定性验证；② 0.38% 收益小于换候选需重跑测试、文档与公开记录的风险；③ 官方父模型上的主主张已是 8.84% 且已审核/回报。widen128 作为下一轮候选方向记录在此。
+
+## issue #11：C 训练预算与提速（2026-11-27）
+
+- 等价提速：`--preprocess-once` 把归一化/目标编码移出 epoch 循环，`--validation-every 0` 只算末轮全验证；150 epoch 下预测与默认路径逐位一致（max abs diff 0.0），墙钟 27.6 s → 11.3 s。
+- 预算矩阵（同一父 8b69917d、cap250、无锚定）：keep 51.0736；10ep 46.9541；20ep 46.4298；40ep 46.2734；60ep **46.0523**；150ep 46.1667。整机 holdout：父 52.2704；10ep 50.6167；40ep 49.8020；60ep **49.2544**；150ep 49.5189。
+- 结论：默认 60 epoch（公开与 holdout 同时最好，训练 4.1 s）；极端时间压力用 10 epoch。同一检查点上 cap250 是 NASA/最大高估门禁的必要项，锚定 0.8 无额外收益且更差，建议去掉。
+- 细节与复现：`analysis/issue11-epoch-budget.md`；新测试 `tests/test_speedups.py`。

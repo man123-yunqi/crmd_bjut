@@ -11,6 +11,17 @@ import tempfile
 import time
 
 try:
+    import resource
+except ImportError:  # pragma: no cover - Windows development hosts
+    resource = None
+
+
+def _peak_memory_kb():
+    if resource is None:
+        return None
+    return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+
+try:
     from .model import Model, blend_from_meta, checkpoint_digest, _THREADS, _encode_target
     from .data import read_dataset, sha256
 except ImportError:
@@ -114,7 +125,8 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
               target_transform="none", target_calibration="none", condition_normalize="none",
               condition_clusters=6, condition_columns="settings", parent_blend_alpha=None,
               blend_confidence="none", blend_taper_low=None, blend_taper_high=None,
-              blend_minimum_alpha=0.0, predict_cap_percentile=None, predict_cap=None):
+              blend_minimum_alpha=0.0, predict_cap_percentile=None, predict_cap=None,
+              preprocess_once=False, validation_every=1):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -237,12 +249,28 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
     if type(count) is not int or not 1 <= count <= 10000:
         raise ValueError("epochs must be in 1..10000")
     initial_steps, initial_epochs = model.meta["steps"], model.meta["epochs"]
+    if type(validation_every) is not int or validation_every < 0:
+        raise ValueError("validation interval must be a nonnegative integer")
+    prepare_started = time.monotonic()
+    prepared = model.prepare(train["x"], train["y"]) if preprocess_once else None
+    preprocess_seconds = time.monotonic() - prepare_started
     started = time.monotonic()
+    validation_seconds = 0.0
     records = []
-    for _ in range(count):
-        loss = model.fit(train["x"], train["y"], 1)[0]
-        records.append({"epoch": model.meta["epochs"], "step": model.meta["steps"], "loss": loss,
-                        "validation": metrics(model, validation)})
+    for epoch_index in range(count):
+        if prepared is None:
+            loss = model.fit(train["x"], train["y"], 1)[0]
+        else:
+            loss = model.fit_prepared(prepared[0], prepared[1], 1)[0]
+        compute_validation = (validation_every == 0 and epoch_index == count - 1) or \
+            (validation_every > 0 and ((epoch_index + 1) % validation_every == 0 or epoch_index == count - 1))
+        record = {"epoch": model.meta["epochs"], "step": model.meta["steps"], "loss": loss,
+                  "validation_computed": compute_validation}
+        if compute_validation:
+            validation_started = time.monotonic()
+            record["validation"] = metrics(model, validation)
+            validation_seconds += time.monotonic() - validation_started
+        records.append(record)
     duration = time.monotonic() - started
     if not records:
         raise ValueError("at least one training epoch is required")
@@ -287,7 +315,11 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                   "profile_sha256": sha256(config_raw), "parent_checkpoint_sha256": parent,
                   "checkpoint_sha256": checkpoint_digest(checkpoint), "initial_steps": initial_steps,
                   "initial_epochs": initial_epochs, "final_steps": model.meta["steps"], "final_epochs": model.meta["epochs"],
-                  "training_seconds": duration, "learning_rate": model.meta["learning_rate"], "batch_size": model.meta["batch_size"],
+                  "training_seconds": duration, "preprocess_seconds": preprocess_seconds,
+                  "validation_seconds": validation_seconds, "loop_seconds": duration,
+                  "preprocess_once": bool(preprocess_once), "validation_every": int(validation_every),
+                  "peak_memory_kb": _peak_memory_kb(),
+                  "learning_rate": model.meta["learning_rate"], "batch_size": model.meta["batch_size"],
                   "validation_before": validation_before, "validation_after": metrics(model, validation),
                   "configuration": {"hidden": model.meta["hidden"], "activation": "tanh", "optimizer": "Adam",
                       "adam_beta1": .9, "adam_beta2": .999, "adam_epsilon": 1e-8, "gradient_clip_norm": 5.0,
@@ -332,9 +364,13 @@ def main():
                         help="Minimum candidate weight for prediction taper")
     parser.add_argument("--predict-cap", type=float, default=None, help="Optional absolute RUL prediction cap (cycles)")
     parser.add_argument("--predict-cap-percentile", type=float, default=None, help="Optional RUL prediction ceiling taken from this percentile of training targets (0, 100]; default off")
+    parser.add_argument("--preprocess-once", action="store_true", help="Normalize features and encode targets once before the epoch loop; identical update path, default off")
+    parser.add_argument("--validation-every", type=int, default=1, help="Compute full validation metrics every N epochs (0 = only the last epoch); the final validation is always computed; default 1")
     args = parser.parse_args()
     if args.epochs is not None and not 1 <= args.epochs <= 10000:
         parser.error("epochs must be in 1..10000")
+    if args.validation_every < 0:
+        parser.error("validation interval must be nonnegative")
     if args.parent_blend_alpha is not None and not 0 < args.parent_blend_alpha <= 1:
         parser.error("parent blend alpha must be in (0, 1]")
     if args.blend_confidence != "none":
@@ -357,7 +393,8 @@ def main():
         parent_blend_alpha=args.parent_blend_alpha, blend_confidence=args.blend_confidence,
         blend_taper_low=args.blend_taper_low, blend_taper_high=args.blend_taper_high,
         blend_minimum_alpha=args.blend_minimum_alpha,
-        predict_cap_percentile=args.predict_cap_percentile, predict_cap=args.predict_cap)
+        predict_cap_percentile=args.predict_cap_percentile, predict_cap=args.predict_cap,
+        preprocess_once=args.preprocess_once, validation_every=args.validation_every)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 
