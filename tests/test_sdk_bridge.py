@@ -606,6 +606,15 @@ class BridgeTests(unittest.TestCase):
         self.assertLess(len(json.dumps(self.rnd.model_inputs[0], ensure_ascii=False)), 500)
         self.assertNotIn("local_parent_diagnostics", self.rnd.model_inputs[0])
 
+    def test_c_reused_keep_skips_train_parse(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        with patch.object(sdk_runner, "read_jsonl", side_effect=AssertionError("reused keep must not parse train data")):
+            self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                                   "c_last_keep_diagnosis": self._keep_cache()})
+        self.assertEqual(len(self.rnd.model_inputs), 1)
+        self.assertEqual(self.rnd.decision["diagnosis_source"], "model_reused")
+
     def test_c_does_not_reuse_keep_diagnosis_after_stage_change(self):
         self.configure_c(action="keep")
         self.rnd.stage_id = "stage-2"
