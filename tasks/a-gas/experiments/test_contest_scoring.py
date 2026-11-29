@@ -1,6 +1,6 @@
 import unittest
 
-from contest_scoring import compare_replays, efficiency_rank, score, stage_gain
+from contest_scoring import compare_replays, efficiency_rank, recovery, score, stability, stage_gain
 from v10_trigger import retention_losses
 
 
@@ -62,6 +62,40 @@ class ScoreTests(unittest.TestCase):
         report["protected"]["rounds"][0]["validation_sha256"] = "different"
         with self.assertRaises(ValueError):
             compare_replays(report)
+
+    def test_recovery_resets_at_the_next_drift_boundary(self):
+        result = recovery("A", {"a": .8, "b": .6, "c": .7, "d": .62, "e": .65}, ["b", "d"])
+        self.assertIsNone(result["events"]["b"]["stages_until_recovery"])
+        self.assertEqual(result["events"]["d"]["stages_until_recovery"], 2)
+        self.assertEqual(result["points"], 1.25)
+        self.assertEqual(recovery("B", {"pre": 90, "post": 100}, ["post"])["points"], 5)
+        self.assertEqual(recovery("A", {"s": .4}, [])["points"], 5)
+
+    def test_stability_uses_inverted_rmse_ratio_and_zero_denominator(self):
+        result = stability("C", {"old": {"at_stage": 9, "final": 10},
+                                  "zero": {"at_stage": 4, "final": 0}})
+        self.assertAlmostEqual(result["batches"]["old"]["retention"], .9)
+        self.assertAlmostEqual(result["batches"]["zero"]["retention"], 1)
+        self.assertAlmostEqual(result["points"], (5 * .9 / .95 + 5) / 2)
+
+    def test_all_five_parts_and_partial_inputs(self):
+        stages = {"A": {"s": dict(measured=1, baseline=0, reference=1)}}
+        stages.update({task: {"s": dict(measured=1, baseline=2, reference=1)} for task in ("B", "C")})
+        costs = dict(cpu_core_seconds=3600, gpu_seconds=0, settled_tokens=0, released_labels=0)
+        self.assertIsNone(score(stages, costs, [])["total_points"])
+        result = score(stages, costs, [], drift_starts={task: [] for task in stages},
+                       historical={task: {"old": {"at_stage": 1, "final": 1}} for task in stages})
+        self.assertEqual(result["worst_stage_points"], 5)
+        self.assertEqual(result["total_points"], 35)
+
+    def test_exact_recovery_boundary_and_positive_resource_cost(self):
+        self.assertEqual(recovery("A", {"pre": .8, "post": .72}, ["post"])["points"], 5)
+        self.assertEqual(recovery("A", {"pre": .8, "post": .71999999999}, ["post"])["points"], 0)
+        self.assertEqual(recovery("B", {"pre": 81, "post": 90}, ["post"])["points"], 5)
+        stages = {"A": {"s": dict(measured=0, baseline=0, reference=1)}}
+        stages.update({task: {"s": dict(measured=2, baseline=2, reference=1)} for task in ("B", "C")})
+        with self.assertRaisesRegex(ValueError, "cost must be positive"):
+            score(stages, {"cpu_core_seconds": 0, "gpu_seconds": 0, "settled_tokens": 0, "released_labels": 0})
 
 
 if __name__ == "__main__":
