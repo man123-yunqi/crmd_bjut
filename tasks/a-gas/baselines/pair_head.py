@@ -74,10 +74,10 @@ def validate_pair_head(head, classes):
         raise ValueError("invalid pair head regularization")
 
 
-def apply_pair_head(head, classes, x, probabilities):
+def apply_pair_head(head, classes, x, probabilities, *, features=None):
     validate_pair_head(head, classes)
     left, right = head["indices"]
-    choose_right = pair_score(head, x) > 0
+    choose_right = pair_score(head, x, features=features) > 0
     result = probabilities.copy()
     pair_mass = result[:, left] + result[:, right]
     result[:, left] = pair_mass * (~choose_right)
@@ -85,8 +85,8 @@ def apply_pair_head(head, classes, x, probabilities):
     return result
 
 
-def pair_score(head, x):
-    transformed = relative_features(x)
+def pair_score(head, x, *, features=None):
+    transformed = relative_features(x) if features is None else features
     mean = np.asarray(head["mean"])
     scale = np.asarray(head["scale"])
     coefficients = np.asarray(head["coefficients"])

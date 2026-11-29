@@ -16,7 +16,8 @@ from toluene_guard import TolueneGuard, load_guard, save_guard
 
 ANCHOR_UPDATE_FRACTION = 0.5
 RETENTION_TARGET = 0.95
-GAIN_CHOICES = ("gain_pair", "gain_pair_both", "gain_pair_consensus")
+ENVELOPE_CHOICES = {"gain_pair_envelope": 1, "gain_pair_two_centroids": 2}
+GAIN_CHOICES = ("gain_pair", "gain_pair_both", "gain_pair_consensus", *ENVELOPE_CHOICES)
 
 
 def fit(parent, training, choice, refit_pair):
@@ -49,7 +50,8 @@ def fit_candidate(parent, initial, initial_path, training, before, choice, dest)
     if choice in GAIN_CHOICES:
         wall, cpu = time.perf_counter(), time.process_time()
         head = fit_head(training["x"], training["y"], run.CLASSES, bidirectional=choice != "gain_pair",
-                        consensus=choice == "gain_pair_consensus")
+                        consensus=choice not in ("gain_pair", "gain_pair_both"),
+                        envelope_centroids=ENVELOPE_CHOICES.get(choice, 0))
         timing = {"wall_s": time.perf_counter() - wall, "cpu_s": time.process_time() - cpu}
         artifact = dest.with_suffix(".json")
         save_head(artifact, initial_path, head)
@@ -114,7 +116,7 @@ def replay(initial_path, scheduled, output, choice, *, anchors, drift_starts, ca
                        nonregression_failures=failures, historical=old, training=timing, decision="reject")
             if choice in GAIN_CHOICES:
                 row["calibration"] = {key: item for key, item in loaded.head.items()
-                                      if key not in ("state", "confirmations")}
+                                      if key not in ("state", "confirmations", "support_envelope")}
             if gate["accepted"] and not failures and passes_history:
                 parent_path, parent, parent_sha = dest, loaded, digest
                 selected = after

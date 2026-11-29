@@ -10,6 +10,8 @@ from baselines.within_sensor_head import _fit_linear, _score
 RULE = "task-a/acetaldehyde-gain/v2"
 FOLDS = 4
 MIN_PER_CLASS = 3 * FOLDS
+ENVELOPE_QUANTILE = 0.90
+ENVELOPE_SCALE_FLOOR = 0.10
 
 
 class InsufficientEvidence(ValueError):
@@ -42,7 +44,38 @@ def fit_rule(features, labels, folds, *, bidirectional):
             "source_oof_acetaldehyde_above_threshold": above}
 
 
-def fit_head(x, y, classes, *, bidirectional=False, consensus=False):
+def envelope_centers(rows, count):
+    center = rows.mean(axis=0)
+    scale = np.maximum(rows.std(axis=0), ENVELOPE_SCALE_FLOOR)
+    if count == 1:
+        return center[None, :], scale
+    # Split the observed class along its largest standardized variation.
+    _, _, axes = np.linalg.svd((rows - center) / scale, full_matrices=False)
+    order = np.argsort(((rows - center) / scale) @ axes[0], kind="stable")
+    return np.array([rows[cluster].mean(axis=0) for cluster in np.array_split(order, count)]), scale
+
+
+def envelope_distance(rows, centers, scale):
+    return np.minimum.reduce([np.mean(np.square((rows - center) / scale), axis=1) for center in centers])
+
+
+def support_envelope(features, folds, count):
+    """Calibrate distances to aggregate source prototypes on disjoint folds."""
+    centers, scales, limits = [], [], []
+    for group in folds:
+        distances = []
+        for i, held in enumerate(group):
+            train = np.concatenate(group[:i] + group[i + 1:])
+            prototypes, scale = envelope_centers(features[train], count)
+            distances.extend(envelope_distance(features[held], prototypes, scale))
+        prototypes, scale = envelope_centers(features[np.concatenate(group)], count)
+        centers.append(prototypes.tolist())
+        scales.append(scale.tolist())
+        limits.append(float(np.quantile(distances, ENVELOPE_QUANTILE)))
+    return {"centers": centers, "scales": scales, "limits": limits, "quantile": ENVELOPE_QUANTILE}
+
+
+def fit_head(x, y, classes, *, bidirectional=False, consensus=False, envelope_centroids=0):
     ethanol, acetaldehyde = (classes.index(name) for name in ("Ethanol", "Acetaldehyde"))
     pair = np.isin(y, (ethanol, acetaldehyde))
     labels = (y[pair] == acetaldehyde).astype(int)
@@ -56,6 +89,8 @@ def fit_head(x, y, classes, *, bidirectional=False, consensus=False):
         # Two fixed, non-overlapping panels. Zeroed columns have zero ridge weight.
         panels = (np.repeat(np.arange(16) % 2 == i, 8) for i in (0, 1))
         head["confirmations"] = [fit_rule(features * mask, labels, folds, bidirectional=bidirectional) for mask in panels]
+    if envelope_centroids:
+        head["support_envelope"] = support_envelope(features, folds, envelope_centroids)
     head["source_support"] = counts.tolist()
     return head
 
@@ -72,11 +107,32 @@ def load_rule(rule):
 
 
 class AcetaldehydeGainHead:
-    def __init__(self, core, head):
+    def __init__(self, core, head, *, shared_projection=True):
         self.core, self.meta, self.head = core, core.meta, head
         self.ethanol, self.acetaldehyde = (self.meta["classes"].index(name)
                                           for name in ("Ethanol", "Acetaldehyde"))
         self.rules = [load_rule(rule) for rule in (head, *head.get("confirmations", ()))]
+        self.shared_projection = shared_projection and self._has_shared_scaling()
+        self.envelope = None
+        if "support_envelope" in head:
+            envelope = head["support_envelope"]
+            center, scale, limit = (np.asarray(envelope[key], dtype=np.float64)
+                                    for key in ("centers", "scales", "limits"))
+            if center.shape == (2, 128):
+                center = center[:, None, :]
+            if (center.shape not in ((2, 1, 128), (2, 2, 128)) or scale.shape != (2, 128) or limit.shape != (2,)
+                    or not all(np.isfinite(value).all() for value in (center, scale, limit))
+                    or np.any(scale <= 0) or np.any(limit < 0)):
+                raise ValueError("Invalid source support envelope")
+            self.envelope = center, scale, limit
+
+    def _has_shared_scaling(self):
+        mean, scale, _ = self.rules[0][0]
+        for (panel_mean, panel_scale, coefficients), _, _ in self.rules[1:]:
+            used = coefficients[1:] != 0
+            if not (np.array_equal(panel_mean[used], mean[used]) and np.array_equal(panel_scale[used], scale[used])):
+                return False
+        return True
 
     def predict(self, x):
         result = self.core.predict(x)
@@ -88,12 +144,23 @@ class AcetaldehydeGainHead:
         if not len(eligible):
             return result
         features = gain_invariant_features(x[eligible])
+        if self.shared_projection:
+            mean, scale, _ = self.rules[0][0]
+            standardized = np.clip((features - mean) / scale, -10, 10)
         can_forward = predicted[eligible] == self.ethanol
         can_reverse = predicted[eligible] == self.acetaldehyde
         for state, threshold, reverse_threshold in self.rules:
-            score = _score(features, state)
+            coefficients = state[2]
+            score = (coefficients[0] + standardized @ coefficients[1:]
+                     if self.shared_projection else _score(features, state))
             can_forward &= score > threshold
             can_reverse &= (score < reverse_threshold if reverse_threshold is not None else False)
+        if self.envelope is not None:
+            centers, scales, limits = self.envelope
+            for allowed, target in ((can_forward, 1), (can_reverse, 0)):
+                chosen = np.flatnonzero(allowed)
+                if len(chosen):
+                    allowed[chosen] = envelope_distance(features[chosen], centers[target], scales[target]) <= limits[target]
         forward = eligible[can_forward]
         reverse = eligible[can_reverse]
         if len(forward) or len(reverse):
@@ -113,11 +180,11 @@ def save_head(path, core_path, head):
         json.dump(model, stream, sort_keys=True, indent=2, allow_nan=False)
 
 
-def load_head(path):
+def load_head(path, *, shared_projection=True):
     model = json.loads(path.read_text(encoding="utf-8"))
     core = Path(model["core"])
     if model["rule"] != RULE or checkpoint_digest(core) != model["core_sha256"]:
         raise ValueError("Gain head artifact does not match its immutable core")
     canonical = {key: value for key, value in model.items() if key != "core"}
     digest = "sha256:" + hashlib.sha256(json.dumps(canonical, sort_keys=True).encode()).hexdigest()
-    return AcetaldehydeGainHead(Model.load(core), model["head"]), digest
+    return AcetaldehydeGainHead(Model.load(core), model["head"], shared_projection=shared_projection), digest

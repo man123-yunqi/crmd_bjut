@@ -47,6 +47,35 @@ class GainHeadTests(unittest.TestCase):
         head = AcetaldehydeGainHead(core, {"state": state, "threshold": .5})
         self.assertEqual(int(head.predict(np.zeros((1, 128))).argmax(axis=1)[0]), 1)
 
+    def test_shared_scaling_matches_old_projection_with_masked_columns(self):
+        core = FixedCore()
+        full_state = [np.ones(128), np.full(128, 2.0), np.r_[0.0, 1.0, np.zeros(127)]]
+        panel_mean = np.r_[1.0, np.zeros(127)]
+        panel_scale = np.r_[2.0, np.ones(127)]
+        main = {"state": full_state, "threshold": .5, "reverse_threshold": -.5}
+        panel = {**main, "state": [panel_mean, panel_scale, full_state[2]]}
+        head = {**main, "confirmations": [panel]}
+        x = np.zeros((3, 128))
+        x[:, 0] = [1, -1, -1]
+        shared = AcetaldehydeGainHead(core, head)
+        repeated = AcetaldehydeGainHead(core, head, shared_projection=False)
+        self.assertTrue(shared.shared_projection)
+        np.testing.assert_array_equal(shared.predict(x), repeated.predict(x))
+
+    def test_envelope_allows_a_second_source_shape_and_rejects_unseen_shape(self):
+        core = FixedCore()
+        x = np.zeros((3, 128))
+        x[0, 0] = 1
+        x[1, :8] = -1
+        known = gain_invariant_features(x)
+        state = [np.zeros(128), np.ones(128), np.r_[0, 1, np.zeros(127)]]
+        main = {"state": state, "threshold": .5, "reverse_threshold": -.5}
+        centers = np.zeros((2, 2, 128))
+        centers[1, 1] = known[0]
+        envelope = {"centers": centers, "scales": np.ones((2, 128)), "limits": [0, 0]}
+        model = AcetaldehydeGainHead(core, {**main, "support_envelope": envelope})
+        np.testing.assert_array_equal(model.predict(x).argmax(axis=1), [1, 1, 2])
+
 
 if __name__ == "__main__":
     unittest.main()

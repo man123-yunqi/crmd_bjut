@@ -90,10 +90,11 @@ def validate_ethylene_head(head, classes):
             raise ValueError("invalid ethylene head gate evidence")
 
 
-def apply_ethylene_head(head, classes, x, probabilities):
+def apply_ethylene_head(head, classes, x, probabilities, *, features=None):
     validate_ethylene_head(head, classes)
     left, right = head["indices"]
-    features = relative_features(x)
+    if features is None:
+        features = relative_features(x)
     mean, scale, coefficients = (np.asarray(head[key]) for key in ("mean", "scale", "coefficients"))
     score = coefficients[0] + np.clip((features - mean) / scale, -10, 10) @ coefficients[1:]
     active = np.ones(len(score), dtype=bool) if head["format"] == FORMAT_V1 else (

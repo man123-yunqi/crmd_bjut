@@ -90,3 +90,35 @@ python3 -B tasks/a-gas/experiments/five_axis_resume.py "$public" "$new_output" -
 python3 -B tasks/a-gas/experiments/benchmark_gain_head.py "$public/validation.jsonl" \
   "$new_output/gain_pair_both-02.json" "$new_output/gain_pair_consensus-02.json"
 ```
+
+## 外部批次与推理成本复测
+
+保持同一父检查点、同一授权训练快照及同一两组确认规则。校正需要额外通过目标气体的来源检查。每个类别用训练侧有序分折估计到本类代表形态的距离，阈值固定为折外距离的第 90 百分位。双中心用标准化训练特征的最大变化方向，将本类样本分两组后求均值，只保存均值和尺度。外部诊断批次在模型冻结后才评分，没有进入拟合或阈值选择。
+
+| 代理回放 | 最弱阶段 Macro F1 | 平均标准化代理增益 | 恢复分 | 外部批次较父模型下降 |
+| --- | ---: | ---: | ---: | ---: |
+| 原父模型 | 0.618061 | 0 | 3.33/5 | 0/8 |
+| 上轮两组确认 | 0.715189 | 0.274614 | 5/5 | 4/8 |
+| 加单中心来源检查 | 0.637907 | 0.047291 | 3.33/5 | 0/8 |
+| 加双中心来源检查 | 0.676394 | 0.098553 | 5/5 | 0/8 |
+
+双中心方案在第一次代理漂移后跨过 **0.662369** 的阈值，保留了首阶段恢复。四个本地留出视图均无退步。八个冻结外部批次的 Macro F1 与原父模型持平。相较无来源检查的两组确认版，平均代理增益有所降低，表明来源检查同时拦截了一部分有效改判。历史保持代理分仍为 5/5，最低标准化增益仍为 0。
+
+推理部分合并两处重复计算。新增校正器的全传感器与两个分组共用同一份标准化特征。原模型在乙醇／乙醛及乙醇／乙烯两个头都存在时，只计算一次两者共同使用的相对响应特征，两个校正头依旧按原顺序生效。
+
+同进程加载未优化的 `b4ede57` 基线代码，同权重分别比较。4 核 8 GiB、单 BLAS 线程，每种配置在 1,244 条样本上交替重复 5 组，每组评估 100 次。CPU 中位数为旧父模型 **6.57 ms**、上轮两组确认旧实现 **7.42 ms**、等价提速后的父模型 **4.38 ms**、双中心候选 **4.97 ms**。相比上轮确认版，双中心候选在同场复测下减少约 **33.0%** CPU。单条与整批预测中，旧模型的等价提速前后输出逐值一致。三次完整回放结果一致，八个外部批次的双中心候选混淆矩阵均与父模型逐值一致。56 项回归通过。资源排名和 v12 实际阶段结果仍需平台验证。
+
+[本轮阶段、逐类、留出及 CPU 数据](v12-support-replay-results.json)
+
+```bash
+# 沿用上文的 public、new_output 和单线程环境变量。
+reference=$(mktemp -d)
+git archive b4ede579e87569c720f071dffa63730e24d7a1f5 tasks/a-gas/baselines | tar -x -C "$reference"
+systemd-run --user --scope -p MemoryMax=8G taskset -c 0-3 \
+  python3 -B tasks/a-gas/experiments/five_axis_resume.py "$public" "$new_output" --gain-pair --protect-toluene
+systemd-run --user --scope -p MemoryMax=8G taskset -c 0-3 \
+  python3 -B tasks/a-gas/experiments/benchmark_gain_head.py "$public/validation.jsonl" \
+  "$new_output/gain_pair_both-02.json" "$new_output/gain_pair_consensus-02.json" \
+  --envelope "$new_output/gain_pair_two_centroids-02.json" \
+  --reference-package "$reference/tasks/a-gas/baselines"
+```
