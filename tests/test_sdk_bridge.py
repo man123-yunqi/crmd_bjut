@@ -209,10 +209,10 @@ class BridgeTests(unittest.TestCase):
                         after_metrics={"rmse": 90.0, "nasa_score": 900.0, "max_overestimate": 9.0})
         self.assertEqual(self.rnd.final["selected_artifact_id"], "candidate")
         self.assertTrue(self.rnd.decision["condition_risk_gate"]["accepted"])
-        self.assertEqual(self.training_call["batch_size"], 256)
-        self.assertEqual(self.training_call["epochs"], 150)
-        self.assertEqual(self.training_call["learning_rate"], 0.001)
-        self.assertIn("--parent-blend-alpha", self.training_call["config"]["extra_train_args"])
+        self.assertEqual(self.training_call["batch_size"], 512)
+        self.assertEqual(self.training_call["epochs"], 60)
+        self.assertEqual(self.training_call["learning_rate"], 0.0015)
+        self.assertIn("--predict-cap", self.training_call["config"]["extra_train_args"])
 
     def test_conditioned_parent_cannot_bypass_risk_with_ordinary_retrain(self):
         self.configure_c(action="retrain")
@@ -492,8 +492,8 @@ class BridgeTests(unittest.TestCase):
         parent_meta = {"condition_normalization": {"method": "kmeans6"}}
         self.rnd.round_index = 2
         self.run_bridge(saved=saved, before_metrics=before, after_metrics=after, parent_meta=parent_meta)
-        self.assertEqual(self.training_call["batch_size"], 256)
-        self.assertEqual(self.rnd.decision["experiment_signature"]["action"]["batch_size"], 256)
+        self.assertEqual(self.training_call["batch_size"], 512)
+        self.assertEqual(self.rnd.decision["experiment_signature"]["action"]["batch_size"], 512)
         self.assertEqual(self.rnd.decision["decision"], "reject")
         self.assertEqual(self.rnd.model_inputs[0]["rejected_training_actions"], {})
         saved = self.rnd.saved
@@ -566,6 +566,138 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.rnd.final["selected_artifact_id"], "previous")
         self.assertEqual(self.rnd.decision["decision"], "rollback")
 
+
+    def _keep_cache(self, **overrides):
+        cache = {
+            "round_index": 1,
+            "stage_key": f"stage-1|{state.checkpoint_sha256(self.rnd.data.train_path)}|{state.checkpoint_sha256(self.rnd.data.validation_path)}",
+            "parent_artifact_id": "parent",
+            "parent_checkpoint_sha256": "sha256:parent",
+            "data_sha256": {
+                "train_sha256": state.checkpoint_sha256(self.rnd.data.train_path),
+                "validation_sha256": state.checkpoint_sha256(self.rnd.data.validation_path),
+            },
+            "decision": "keep",
+            "candidate_submitted": False,
+            "diagnosis": {"recommended_action": "keep", "cause": "同阶段同数据保持父模型", "severity": "low"},
+        }
+        cache.update(overrides)
+        return cache
+
+    def test_c_does_not_reuse_non_keep_diagnosis(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        cache = self._keep_cache()
+        cache["diagnosis"] = dict(cache["diagnosis"], recommended_action="condition_finetune")
+        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                               "c_last_keep_diagnosis": cache})
+        self.assertEqual(len(self.rnd.model_inputs), 2)
+
+    def test_c_reuses_same_stage_real_keep_diagnosis_with_one_call(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                               "c_last_keep_diagnosis": self._keep_cache()})
+        self.assertEqual(len(self.rnd.model_inputs), 1)
+        self.assertIn("allowed_artifact_ids", self.rnd.model_inputs[0])
+        self.assertEqual(self.rnd.decision["diagnosis_source"], "model_reused")
+        self.assertEqual(len(self.rnd.call_ids), 1)
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
+        self.assertLess(len(json.dumps(self.rnd.model_inputs[0], ensure_ascii=False)), 500)
+        self.assertNotIn("local_parent_diagnostics", self.rnd.model_inputs[0])
+
+    def test_c_reused_keep_skips_train_parse(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        with patch.object(sdk_runner, "read_jsonl", side_effect=AssertionError("reused keep must not parse train data")):
+            self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                                   "c_last_keep_diagnosis": self._keep_cache()})
+        self.assertEqual(len(self.rnd.model_inputs), 1)
+        self.assertEqual(self.rnd.decision["diagnosis_source"], "model_reused")
+
+    def test_c_does_not_reuse_keep_diagnosis_after_stage_change(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-2"
+        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                               "c_last_keep_diagnosis": self._keep_cache()})
+        self.assertEqual(len(self.rnd.model_inputs), 2)
+        self.assertEqual(self.rnd.decision["diagnosis_source"], "model")
+
+    def test_c_does_not_reuse_keep_diagnosis_after_parent_change(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                               "c_last_keep_diagnosis": self._keep_cache(parent_artifact_id="other")})
+        self.assertEqual(len(self.rnd.model_inputs), 2)
+
+    def test_c_does_not_reuse_keep_diagnosis_after_parent_checkpoint_change(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                               "c_last_keep_diagnosis": self._keep_cache(
+                                   parent_checkpoint_sha256="sha256:other")})
+        self.assertEqual(len(self.rnd.model_inputs), 2)
+
+    def test_c_ignores_malformed_keep_cache(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                               "c_last_keep_diagnosis": ["not", "a", "dict"]})
+        self.assertEqual(len(self.rnd.model_inputs), 2)
+        self.assertEqual(self.rnd.decision["diagnosis_source"], "model")
+
+    def test_c_does_not_reuse_rejected_or_candidate_round(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                               "c_last_keep_diagnosis": self._keep_cache(candidate_submitted=True)})
+        self.assertEqual(len(self.rnd.model_inputs), 2)
+
+    def test_c_keep_round_saves_reusable_diagnosis(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        self.run_bridge()
+        self.assertEqual(len(self.rnd.model_inputs), 2)
+        cache = self.rnd.saved.get("c_last_keep_diagnosis")
+        self.assertIsNotNone(cache)
+        self.assertEqual(cache["stage_key"], self._keep_cache()["stage_key"])
+        self.assertEqual(cache["diagnosis"]["recommended_action"], "keep")
+
+    def test_c_does_not_reuse_keep_diagnosis_after_train_hash_change(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        cache = self._keep_cache()
+        self.rnd.data.train_path.write_text(
+            self.rnd.data.train_path.read_text(encoding="utf-8") + "\n" + '{"id":"extra","inputs":{"features":' + str(list(range(24))) + '},"answer":100.0}',
+            encoding="utf-8",
+        )
+        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                               "c_last_keep_diagnosis": cache})
+        self.assertEqual(len(self.rnd.model_inputs), 2)
+
+    def test_c_does_not_reuse_keep_diagnosis_after_validation_hash_change(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        cache = self._keep_cache()
+        self.rnd.data.validation_path.write_text(
+            self.rnd.data.validation_path.read_text(encoding="utf-8") + "\n" + '{"id":"extra","inputs":{"features":' + str(list(range(24))) + '},"answer":100.0}',
+            encoding="utf-8",
+        )
+        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                               "c_last_keep_diagnosis": cache})
+        self.assertEqual(len(self.rnd.model_inputs), 2)
+
+    def test_c_reused_keep_still_makes_a_real_call_when_selection_is_skipped(self):
+        self.configure_c(action="keep")
+        self.rnd.stage_id = "stage-1"
+        with patch.object(sdk_runner, "_optional_time_available",
+                          side_effect=[True, True, False, True, True]):
+            self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                                   "c_last_keep_diagnosis": self._keep_cache()})
+        self.assertEqual(len(self.rnd.model_inputs), 1)
+        self.assertEqual(len(self.rnd.call_ids), 1)
+        self.assertTrue(any(item["step"] == "protocol_model_call"
+                            for item in self.rnd.decision["local_fallbacks"]))
 
 class ContractTests(unittest.TestCase):
     def test_b_classification_contract_is_not_silently_converted(self):

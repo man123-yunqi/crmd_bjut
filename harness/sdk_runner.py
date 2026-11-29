@@ -261,9 +261,13 @@ def train(rnd):
     if saved and (saved.get("schema") != STATE_SCHEMA or saved.get("dataset_key") != rnd.dataset_key):
         raise ValueError("原生状态格式或数据集不匹配")
     history = rnd.history()
-    dataset = read_jsonl(rnd.data.train_path, profile["task"], profile.get("classes", []))
-    reference = saved.get("reference") or drift.reference_stats(dataset, profile["task"], profile.get("classes", []))
-    shift = drift.compare(reference, dataset, config, profile.get("classes", []))
+    available = {item["artifact_id"]: item for item in rnd.artifacts}
+    previous_id = saved.get("previous_artifact_id")
+    if previous_id not in available or previous_id == rnd.parent.artifact_id:
+        previous_id = None
+    data_hashes = {name: state.checkpoint_sha256(path) for name, path in (
+        ("train_sha256", rnd.data.train_path), ("validation_sha256", rnd.data.validation_path))}
+    stage_key = f"{getattr(rnd, 'stage_id', '')}|{data_hashes['train_sha256']}|{data_hashes['validation_sha256']}"
     fallbacks = []
     initial_error = None
     try:
@@ -273,25 +277,52 @@ def train(rnd):
         initial_error = str(exc)
         before = {"metrics": {}, "groups": {}}
         fallbacks.append({"step": "parent_evaluation", "reason": initial_error})
-    available = {item["artifact_id"]: item for item in rnd.artifacts}
-    previous_id = saved.get("previous_artifact_id")
-    if previous_id not in available or previous_id == rnd.parent.artifact_id:
-        previous_id = None
-
-    options = actions.sdk_options(config, parent_meta, dataset, profile.get("classes", []))
-    if previous_id is None:
-        options.pop("rollback", None)
-    data_hashes = {name: state.checkpoint_sha256(path) for name, path in (
-        ("train_sha256", rnd.data.train_path), ("validation_sha256", rnd.data.validation_path))}
-    gas_batch = None
-    if rnd.dataset_key == "A":
-        gas_batch = _gas_training_batch(saved, data_hashes["train_sha256"], dataset, reference, config, profile["classes"])
-        for head in ("sensor_gain_head", "six_class_head"):
-            if (parent_meta.get(head) or {}).get("train_sha256") == data_hashes["train_sha256"]:
-                options.pop("fit_" + head, None)
-    signatures, pair_head_rule = _training_signatures(
-        options, config, before, dataset, profile.get("classes", []), rnd.parent.checkpoint_sha256, data_hashes,
-    )
+    # 仅在“同 stage、同父 checkpoint、同 train/validation、真实 keep 且未提交候选”
+    # 这一已被验收的复用边界内跳过数据证据。不能跨数据/阶段复用，也不能据此跳训。
+    reuse = saved.get("c_last_keep_diagnosis") or {}
+    if not isinstance(reuse, dict):
+        reuse = {}
+    reuse_ok = (rnd.dataset_key == "C" and not initial_error and _optional_time_available(config)
+                and reuse.get("stage_key") == stage_key
+                and reuse.get("parent_artifact_id") == rnd.parent.artifact_id
+                and reuse.get("parent_checkpoint_sha256") == rnd.parent.checkpoint_sha256
+                and reuse.get("data_sha256") == data_hashes
+                and reuse.get("decision") == "keep"
+                and reuse.get("candidate_submitted") is False
+                and isinstance(reuse.get("diagnosis"), dict)
+                and reuse["diagnosis"].get("recommended_action") == "keep")
+    if reuse_ok:
+        # 缓存命中的 keep 已包含本轮决策所需全部信息；训练数据只用于生成
+        # 这次不会发送的诊断证据。跳过 38 MiB JSONL 解析与漂移计算。
+        dataset = None
+        reference = saved.get("reference")
+        shift = None
+        # 动作表只需要特征路径，不需要逐行数值；用与已验证数据相同的 C 特征 schema
+        # 复原完整动作集合，避免缩小模型可选范围。
+        fast_train = {"paths": [json.dumps([["key", "features"], ["index", index]], separators=(",", ":"))
+                                for index in range(24)]}
+        options = actions.sdk_options(config, parent_meta, fast_train, profile.get("classes", []))
+        if previous_id is None:
+            options.pop("rollback", None)
+        signatures = {}
+        pair_head_rule = None
+        gas_batch = None
+    else:
+        dataset = read_jsonl(rnd.data.train_path, profile["task"], profile.get("classes", []))
+        reference = saved.get("reference") or drift.reference_stats(dataset, profile["task"], profile.get("classes", []))
+        shift = drift.compare(reference, dataset, config, profile.get("classes", []))
+        options = actions.sdk_options(config, parent_meta, dataset, profile.get("classes", []))
+        if previous_id is None:
+            options.pop("rollback", None)
+        gas_batch = None
+        if rnd.dataset_key == "A":
+            gas_batch = _gas_training_batch(saved, data_hashes["train_sha256"], dataset, reference, config, profile["classes"])
+            for head in ("sensor_gain_head", "six_class_head"):
+                if (parent_meta.get(head) or {}).get("train_sha256") == data_hashes["train_sha256"]:
+                    options.pop("fit_" + head, None)
+        signatures, pair_head_rule = _training_signatures(
+            options, config, before, dataset, profile.get("classes", []), rnd.parent.checkpoint_sha256, data_hashes,
+        )
     recent_decisions = saved.get("decisions", [])[-10:]
     rejected_actions = {}
     for item in recent_decisions:
@@ -311,10 +342,17 @@ def train(rnd):
     if gas_batch:
         evidence["new_training_shift"] = gas_batch["evidence"]
         new_shift = gas_batch["evidence"]["shift"]
-    diagnosis, diagnostic_call = _model(rnd, evidence)
-    if diagnosis is None:
-        diagnosis = llm.rule_diagnosis(config, new_shift if new_shift and new_shift["drifted"] else shift,
-                                       0.0, previous_id is not None)
+    diagnosis, diagnostic_call = None, None
+    diagnosis_source = "model"
+    if reuse_ok:
+        diagnosis = reuse["diagnosis"]
+        diagnosis_source = "model_reused"
+    else:
+        diagnosis, diagnostic_call = _model(rnd, evidence)
+        if diagnosis is None:
+            diagnosis = llm.rule_diagnosis(config, new_shift if new_shift and new_shift["drifted"] else shift,
+                                           0.0, previous_id is not None)
+            diagnosis_source = "rule"
     action = options[diagnosis["recommended_action"]]
     if initial_error or not _optional_time_available(config):
         action = actions.build(config, "keep")
@@ -364,7 +402,7 @@ def train(rnd):
                           "reason": "同一父模型、同一训练/验证数据与同一配置已完成测量并被拒绝，本轮不重复训练"})
         action = actions.build(config, "keep")
     hypothesis = (f"{action['name']}：{diagnosis.get('cause') or diagnosis.get('rationale') or '根据公开证据保守处理'}")[:900]
-    calls = [diagnostic_call]
+    calls = [diagnostic_call] if diagnostic_call is not None else []
     selected = rnd.parent.artifact_id
     decision = "keep"
     submitted = None
@@ -470,12 +508,33 @@ def train(rnd):
         "local_error": error,
         "instruction": "只从允许列表选择。候选未通过门禁不可选择；说明真实选择理由。",
     }
+    if (rnd.dataset_key == "C" and diagnosis_source == "model_reused"
+            and eligible == [rnd.parent.artifact_id]):
+        # 复用真实 keep 后只有父产物可选；完整诊断已归档，无需再次发送给模型。
+        selection_evidence = {
+            "allowed_artifact_ids": eligible,
+            "parent_artifact_id": rnd.parent.artifact_id,
+            "action": "keep", "diagnosis_source": diagnosis_source,
+            "stage_key": stage_key,
+            "instruction": "只允许选择给定父产物并说明理由。",
+        }
     choice = None
     if _optional_time_available(config):
         choice, selection_call = _model(rnd, selection_evidence, selection=True)
         calls.append(selection_call)
     else:
         fallbacks.append({"step": "selection_call", "reason": "本地计算截止，使用已取得的真实回执收尾并保留父产物"})
+    if not rnd.call_ids:
+        fallback_choice, protocol_call = _model(
+            rnd, {"allowed_artifact_ids": eligible,
+                  "instruction": "仅从允许列表返回一个选择；这是协议要求的真实模型回执。"},
+            selection=True,
+        )
+        calls.append(protocol_call)
+        fallbacks.append({"step": "protocol_model_call",
+                          "reason": "复用了上一轮真实诊断，但本轮仍必须保留至少一次真实模型回执"})
+        if choice is None:
+            choice = fallback_choice
     reason = "模型最终回复无法解析或选择越过安全门禁，保守保留本轮父模型。"
     if choice is None and fallbacks:
         reason = "本地诊断/预算不足，保守保留本轮父模型；详见收尾配置的 local_fallbacks。"
@@ -496,7 +555,9 @@ def train(rnd):
               "selected_artifact_id": selected, "decision": decision,
               "hypothesis": hypothesis, "reason": reason, "action": action,
               "experiment_signature": experiment_signature, "repeat_of_round": repeat_of_round,
-              "pair_head": pair_head, "diagnosis": diagnosis, "local_safety_gate": local_gate,
+              "pair_head": pair_head, "diagnosis": diagnosis, "diagnosis_source": diagnosis_source,
+              "stage_key": stage_key, "data_sha256": data_hashes,
+              "local_safety_gate": local_gate,
               "platform_gate": host_gate, "local_parent_diagnostics": before,
               "local_candidate_diagnostics": local_after, "condition_risk_gate": risk_gate,
               "history_ids": [row["id"] for row in history],
@@ -516,6 +577,19 @@ def train(rnd):
     next_state = {"schema": STATE_SCHEMA, "dataset_key": rnd.dataset_key,
                   "reference": reference, "previous_artifact_id": previous,
                   "last_selected_artifact_id": selected, "decisions": recent}
+    if (rnd.dataset_key == "C" and not initial_error
+            and diagnosis_source in ("model", "model_reused")
+            and action["name"] == "keep"
+            and diagnosis.get("recommended_action") == "keep"
+            and decision == "keep"
+            and submitted is None and not error):
+        next_state["c_last_keep_diagnosis"] = {
+            "round_index": rnd.round_index, "stage_key": stage_key,
+            "parent_artifact_id": rnd.parent.artifact_id,
+            "parent_checkpoint_sha256": rnd.parent.checkpoint_sha256,
+            "data_sha256": dict(data_hashes), "decision": "keep",
+            "candidate_submitted": False, "diagnosis": diagnosis,
+        }
     if gas_batch:
         next_state["gas_training_batch"] = gas_batch
     _write(saved_file, next_state)

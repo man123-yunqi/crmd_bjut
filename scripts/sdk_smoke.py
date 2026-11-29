@@ -160,7 +160,8 @@ class OfflineHost:
                 del env[key]
         env.update(PYTHONUNBUFFERED="1", PYTHONDONTWRITEBYTECODE="1",
                    PYTHONIOENCODING="utf-8", BASELINE_CPU_THREADS="1",
-                   PYTHONPATH=os.pathsep.join([str(ROOT / "tests"), str(ROOT)]))
+                   PYTHONPATH=os.pathsep.join([str(ROOT / "tests"), str(ROOT),
+                                              str(ROOT / "vendor" / "contest-harness-sdk-1.0.2")]))
         return env
 
     def process(self, command, round_index, *, artifact=None):

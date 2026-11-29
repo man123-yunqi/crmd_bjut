@@ -1,0 +1,102 @@
+{
+  "format": "c-score-optimization.v1",
+  "date": "2026-11-29",
+  "task": "C",
+  "official_scoring_baseline": {
+    "total": 17.954572,
+    "max_total": 35,
+    "drift": 9.124939,
+    "worst_stage": 0.932808,
+    "recovery": 2.896825,
+    "stability": 5.0,
+    "resource": 0.0,
+    "c_worst_g": -0.647,
+    "c_average_g": 0.882,
+    "worst_stage_headroom": 1.666667
+  },
+  "recipe": {
+    "action": "condition_finetune",
+    "epochs": 60,
+    "learning_rate": 0.0015,
+    "batch_size": 512,
+    "condition_normalization": "kmeans6",
+    "condition_clusters": 6,
+    "condition_columns": "settings",
+    "predict_cap": 250.0,
+    "conditioned_parent": "inherit parent cluster centers; only pass --predict-cap",
+    "excluded": ["q95 condition cap", "8% skip", "rmse-only rollback", "failure permanent dedupe", "parent blend"]
+  },
+  "parent_official": {
+    "checkpoint_sha256": "sha256:8b69917de28ba7768aa24f09c73fa4d61dbc10a4571fe1c9cab2ea6e95ea964e",
+    "rmse": 51.07364086724177,
+    "mae": 36.685102900832916,
+    "max_overestimate": 189.15453601200284,
+    "nasa_score": 3805775450.6111264,
+    "groups_rmse": {"target:low": 33.7060, "target:mid": 40.0380, "target:high": 71.6122}
+  },
+  "candidate": {
+    "artifact_id": "offline-candidate-1-0",
+    "decision": "accept",
+    "rmse": 45.94902676575322,
+    "mae": 32.42034596655884,
+    "max_overestimate": 152.0,
+    "nasa_score": 1331453361.033807,
+    "groups_rmse": {
+      "target:low": 28.008100032287846,
+      "target:mid": 37.333958152059346,
+      "target:high": 64.73485277514331
+    },
+    "rmse_change_vs_parent_pct": -10.03,
+    "rmse_change_vs_v11_46721_pct": -1.65
+  },
+  "reproducibility": {
+    "standalone_train_rmse": 45.94902676575322,
+    "end_to_end_smoke_rmse": 45.94902676575322,
+    "match": true,
+    "checkpoint_meta": {"hidden": 32, "learning_rate": 0.0015, "batch_size": 512, "epochs": 175, "predict_cap": 250.0}
+  },
+  "scan_public_rmse": {
+    "e60_lr0.0015_b512": 45.949027,
+    "e60_lr0.0015_b256": 46.135438,
+    "e60_lr0.001_b256": 46.052308,
+    "e60_lr0.002_b256": 46.079400,
+    "e40_b256": 46.260742,
+    "e80_b256": 46.163369,
+    "e100_b256": 46.331729,
+    "b128": 46.172166,
+    "b512_lr0.001": 46.194016,
+    "b512_lr0.002": 46.075410,
+    "b512_lr0.003": 46.090121,
+    "b1024": 46.339494,
+    "b512_e80": 46.092314,
+    "b512_e40": 46.159485,
+    "b512_e70": 46.306601,
+    "b512_lr0.0012": 46.093933,
+    "b512_lr0.0018": 46.130623,
+    "b512_k4": 49.532014,
+    "b512_k8": 46.063938
+  },
+  "rejected_variants": {
+    "weight_soup_b512_lr001": 45.942600,
+    "target_calibration_linear_holdout": 46.170624,
+    "cap260": 45.907281,
+    "cap270": 45.889319,
+    "cap260_270_note": "public gain 0.04-0.06, but unit holdout showed maxpos 175-176.8 > parent 169.58; keep 250"
+  },
+  "second_round": {
+    "stage": "same",
+    "decision": "reject",
+    "candidate_rmse": 46.262174,
+    "selected": "offline-candidate-1-0"
+  },
+  "tests": {
+    "sdk_bridge": "77 passed, 3 skipped",
+    "harness": "22 passed, 2 skipped",
+    "c_engine": "34 passed"
+  },
+  "notes": [
+    "A/B untouched.",
+    "Formal evaluation budget 3/3 already spent; this evidence is offline smoke with real gates.compare and real baseline.evaluate.",
+    "Hidden-stage worst cannot be guaranteed; candidate improves all three public target groups and the long-RUL tail."
+  ]
+}
