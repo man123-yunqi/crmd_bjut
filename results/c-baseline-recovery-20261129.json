@@ -1,0 +1,67 @@
+{
+  "decision": "rollback",
+  "action": "rollback",
+  "selected": "offline-baseline",
+  "calls": 1,
+  "candidate_count": 0,
+  "baseline_guard": {
+    "guard_key": "offline-public-projection|sha256:c1313fa99e635b094158a9ddf8a61d76d3fc235c8825aa5aecc0db0021289383|sha256:32e3895b44d56af83b7749599cb717f3217a7d6c53e06504883dc66bef4e8514|sha256:80cf3bba50b1ae51eed20da7c45c336869663bd04894ceab723052583675040f",
+    "stage_key": "offline-public-projection|sha256:c1313fa99e635b094158a9ddf8a61d76d3fc235c8825aa5aecc0db0021289383|sha256:32e3895b44d56af83b7749599cb717f3217a7d6c53e06504883dc66bef4e8514",
+    "stage_id": "offline-public-projection",
+    "parent_checkpoint_sha256": "sha256:80cf3bba50b1ae51eed20da7c45c336869663bd04894ceab723052583675040f",
+    "baseline_artifact_id": "offline-baseline",
+    "metrics": {
+      "rmse": 51.07364086724177,
+      "mae": 36.685102900832916,
+      "mean_signed_error": -0.1779089042260922,
+      "overestimate_fraction": 0.5599809102347173,
+      "positive_error_p99": 97.36495953169938,
+      "max_overestimate": 189.15453601200284,
+      "nasa_score": 3805775450.611127
+    },
+    "local_gate": {
+      "accepted": false,
+      "metric": "rmse",
+      "direction": "lower",
+      "before": 79.59122602271125,
+      "candidate": 51.07364086724177,
+      "improvement": 0.35830061403165253,
+      "delta": -28.517585155469483,
+      "metric_ok": true,
+      "groups_ok": false,
+      "resource_ok": true,
+      "group_deltas": {
+        "target:low": -0.6246500448005531,
+        "target:mid": 0.571013050176995,
+        "target:high": -0.2958821383806419
+      },
+      "skipped_groups": [],
+      "min_group_support": 20,
+      "worst_group": "target:mid",
+      "reasons": [
+        "worst group target:mid changed by +0.5710, limit +0.0500"
+      ]
+    },
+    "condition_risk_gate": {
+      "accepted": false,
+      "comparisons": {
+        "nasa_score": {
+          "before": 386635935926.4506,
+          "candidate": 3805775450.611127
+        },
+        "max_overestimate": {
+          "before": 123.29161987461202,
+          "candidate": 189.15453601200284
+        }
+      },
+      "reasons": [
+        "max_overestimate 缺失或高于本轮父模型"
+      ],
+      "scope": "本队 C 工况实验的额外保守采用约束，不是官方评分规则"
+    },
+    "accepted": true,
+    "policy": "trusted_root_any_same_stage_rmse_recovery"
+  },
+  "parent_rmse": 79.59122602271125,
+  "recovered_rmse": 51.07364086724177
+}

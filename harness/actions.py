@@ -143,21 +143,17 @@ def sdk_options(config: dict[str, Any], parent_meta: dict, train: dict, classes:
                     "risk": "留轴承验证中各组收益不同，采用前核对整体 RMSE 与有足够支持的寿命组。",
                 }
     elif task == "C" and len(train["paths"]) == 24:
-        extra = []
+        cap = ["--condition-cap-quantile", "0.95"]
+        speed = ["--preprocess-once", "--validation-every", "0"]
+        extra = cap + speed
         if not parent_meta.get("condition_normalization"):
             extra = ["--condition-normalize", "kmeans6", "--condition-clusters", "6",
-                     "--condition-columns", "settings"]
-            if (not parent_meta.get("parent_blend") and not parent_meta.get("target_calibration")
-                    and not parent_meta.get("predict_cap")
-                    and parent_meta.get("target_transform", "none") == "none"):
-                extra += ["--parent-blend-alpha", "0.8", "--blend-confidence", "prediction",
-                          "--blend-taper-low", "200", "--blend-taper-high", "340",
-                          "--blend-minimum-alpha", "0.35"]
+                     "--condition-columns", "settings"] + cap + speed
         options["condition_finetune"] = {
-            "name": "condition_finetune", "epochs": 150, "learning_rate": 0.001, "batch_size": 256,
+            "name": "condition_finetune", "epochs": 60, "learning_rate": 0.001, "batch_size": 256,
             "extra_train_args": extra,
-            "mechanism": "首次拟合训练工况统计。候选预测不高于 200 循环时新模型权重为 0.8，随预测寿命升高而递减、最低为 0.35。后续沿用已有锚点。",
-            "risk": "条件化不保持初始输出，必须与切换前真实父测量比较；检查 NASA 和最大高估，不重复锚定复杂父。",
+            "mechanism": "首次拟合训练工况统计并短续训 60 epoch；按各条件簇的训练目标 95 分位设置上限，不做父锚定混合；后续沿用条件方法并刷新训练目标上限。",
+            "risk": "条件化不保持初始输出，必须与切换前真实父测量比较；检查 NASA 和最大高估；验证集 RUL 尾部 96.9% 来自 FD003 unit73，隐藏集仍可能低估。",
         }
     return options
 

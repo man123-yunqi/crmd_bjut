@@ -121,7 +121,8 @@ class BridgeTests(unittest.TestCase):
         return {"checkpoint": str(output / "checkpoint.npz"), "training_seconds": 0.0001}
 
     def run_bridge(self, *, after=0.80, saved=None, evaluation_error=None,
-                   before_metrics=None, after_metrics=None, before_groups=None, parent_meta=None, archived=None):
+                   before_metrics=None, after_metrics=None, before_groups=None, parent_meta=None,
+                   archived=None, training_error=None, root_evaluation_error=None):
         before = {"metrics": before_metrics if before_metrics is not None else {"macro_f1": 0.70},
                   "groups": before_groups or {}}
         evaluated = {"metrics": after_metrics if after_metrics is not None else {"macro_f1": after}, "groups": {}}
@@ -145,8 +146,11 @@ class BridgeTests(unittest.TestCase):
         with patch.dict("os.environ", {"CONTEST_WORK": str(self.root / "work")}), \
              patch.object(sdk_runner, "_setup", side_effect=setup), \
              patch.object(self.rnd, "state_workspace", side_effect=state_workspace), \
-             patch.object(baseline, "train", side_effect=self.training), \
-             patch.object(baseline, "evaluate", side_effect=[before, evaluated]):
+             patch.object(baseline, "train", side_effect=training_error or self.training), \
+             patch.object(baseline, "evaluate", side_effect=(
+                 [before, root_evaluation_error, evaluated] if root_evaluation_error is not None
+                 else [before, evaluated])) as evaluate_mock:
+            self.evaluate_mock = evaluate_mock
             sdk_runner.train(self.rnd)
 
     def configure_c(self, action="condition_finetune"):
@@ -162,6 +166,20 @@ class BridgeTests(unittest.TestCase):
             path.write_text('\n'.join(json.dumps({"id": f"{path.stem}-{i}",
                 "inputs": {"features": list(range(24))}, "answer": float(100 + i)})
                 for i in range(40)), encoding="utf-8")
+
+    def configure_b(self, action="retrain"):
+        self.rnd.dataset_key = "B"
+        self.rnd.task = {"task": "regression", "metric": "rmse", "metric_direction": "lower", "target_unit": "minutes"}
+        self.rnd.frame = {"current_validation": {"rmse": 700.0}}
+        self.rnd.host_score = 650.0
+        self.rnd.action = action
+        self.config.update(profile="B")
+        self.config["gates"].update(metric="rmse", direction="lower", min_delta=0.01)
+        self.profile = {"task": "regression", "profile": "B", "classes": []}
+        for path in (self.rnd.data.train_path, self.rnd.data.validation_path):
+            path.write_text('\n'.join(json.dumps({"id": f"{path.stem}-{i}",
+                "inputs": {"features": list(range(34))}, "answer": float(100 + i * 20)})
+                for i in range(60)), encoding="utf-8")
 
     def configure_a_head(self, macro_f1=0.92):
         classes = ["Ethanol", "Ethylene", "Ammonia", "Acetaldehyde", "Acetone", "Toluene"]
@@ -184,11 +202,14 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.rnd.decision["condition_risk_gate"]["accepted"])
         self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
         self.assertEqual(self.rnd.model_inputs[-1]["allowed_artifact_ids"], ["parent"])
-        self.assertEqual(self.rnd.model_inputs[-1]["local_candidate_diagnostics"]["metrics"]["rmse"], 90.0)
+        self.assertEqual(self.rnd.model_inputs[-1]["local_candidate_metrics"]["rmse"], 90.0)
+        self.assertEqual(len(self.rnd.final["model_call_ids"]), 1)
+        self.assertNotIn("local_diagnostics", self.rnd.model_inputs[-1])
+        self.assertNotIn("history", self.rnd.model_inputs[-1])
         self.assertEqual(self.rnd.model_inputs[-1]["condition_risk_gate"], self.rnd.decision["condition_risk_gate"])
 
     def test_both_model_calls_explain_scope_direction_and_support_of_regression_evidence(self):
-        self.configure_c(action="keep")
+        self.configure_b(action="keep")
         self.config["gates"]["min_group_support"] = 24
         groups = {"target:high": {"support": 25, "mean_signed_error": 3.0, "overestimate_fraction": 0.7},
                   "target:low": {"support": 10, "rmse": 90.0}}
@@ -210,9 +231,12 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.rnd.final["selected_artifact_id"], "candidate")
         self.assertTrue(self.rnd.decision["condition_risk_gate"]["accepted"])
         self.assertEqual(self.training_call["batch_size"], 256)
-        self.assertEqual(self.training_call["epochs"], 150)
+        self.assertEqual(self.training_call["epochs"], 60)
         self.assertEqual(self.training_call["learning_rate"], 0.001)
-        self.assertIn("--parent-blend-alpha", self.training_call["config"]["extra_train_args"])
+        self.assertIn("--condition-cap-quantile", self.training_call["config"]["extra_train_args"])
+        self.assertIn("--preprocess-once", self.training_call["config"]["extra_train_args"])
+        self.assertEqual(len(self.rnd.final["model_call_ids"]), 1)
+        self.assertNotIn("--parent-blend-alpha", self.training_call["config"]["extra_train_args"])
 
     def test_conditioned_parent_cannot_bypass_risk_with_ordinary_retrain(self):
         self.configure_c(action="retrain")
@@ -222,7 +246,7 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(self.rnd.decision["local_safety_gate"]["accepted"])
         self.assertFalse(self.rnd.decision["condition_risk_gate"]["accepted"])
         self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
-        self.assertIsNone(self.training_call["batch_size"])
+        self.assertEqual(self.training_call["batch_size"], 256)
 
     def test_blended_parent_cannot_bypass_risk_with_ordinary_retrain(self):
         self.configure_c(action="retrain")
@@ -495,15 +519,15 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.training_call["batch_size"], 256)
         self.assertEqual(self.rnd.decision["experiment_signature"]["action"]["batch_size"], 256)
         self.assertEqual(self.rnd.decision["decision"], "reject")
-        self.assertEqual(self.rnd.model_inputs[0]["rejected_training_actions"], {})
+        self.assertEqual(self.rnd.decision["diagnosis"]["controller"], "c_stage_once_v1")
         saved = self.rnd.saved
 
         del self.training_call
         self.rnd.round_index = 3
         self.run_bridge(saved=saved, before_metrics=before, parent_meta=parent_meta)
         self.assertFalse(hasattr(self, "training_call"))
-        self.assertEqual(self.rnd.decision["repeat_of_round"], 2)
-        self.assertEqual(self.rnd.model_inputs[2]["rejected_training_actions"], {"condition_finetune": 2})
+        self.assertEqual(self.rnd.decision["action"]["name"], "keep")
+        self.assertEqual(len(self.rnd.saved["c_stage_attempts"]), 1)
 
     def test_errored_experiment_may_be_retried(self):
         saved = {"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "A",
@@ -525,6 +549,16 @@ class BridgeTests(unittest.TestCase):
         self.run_bridge(before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
                         after_metrics={"rmse": 90.0, "nasa_score": 900.0, "max_overestimate": 9.0})
         self.assertEqual(self.rnd.decision["action"]["name"], "condition_finetune")
+        self.assertEqual(self.rnd.decision["diagnosis"]["controller"], "c_stage_once_v1")
+        self.assertFalse(any(item["step"] == "action_substitution"
+                             for item in self.rnd.decision["local_fallbacks"]))
+
+    def test_b_plain_retrain_uses_supported_substitution(self):
+        self.configure_b(action="retrain")
+        self.run_bridge(before_metrics={"rmse": 700.0}, after_metrics={"rmse": 650.0})
+        self.assertEqual(self.rnd.decision["action"]["name"], "spectral_finetune")
+        self.assertIn("--log1p", self.rnd.decision["action"]["extra_train_args"])
+        self.assertIn("--spectral-residual", self.rnd.decision["action"]["extra_train_args"])
         self.assertTrue(any(item["step"] == "action_substitution"
                             for item in self.rnd.decision["local_fallbacks"]))
 
@@ -535,6 +569,18 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(any(item["step"] == "action_substitution"
                             for item in self.rnd.decision["local_fallbacks"]))
 
+    def test_round_records_data_schedule_summary(self):
+        self.configure_a_head(0.92)
+        self.run_bridge(before_metrics={"macro_f1": 0.92}, after_metrics={"macro_f1": 0.925})
+        summary = self.rnd.decision["data_summary"]
+        self.assertEqual(summary["train_rows"], 120)
+        self.assertEqual(summary["validation_rows"], 120)
+        self.assertEqual(summary["feature_count"], 1)
+        self.assertEqual(summary["train_class_counts"], [20] * 6)
+        self.assertEqual(summary["validation_class_counts"], [20] * 6)
+        self.assertEqual(len(summary["train_sha256"]), len("sha256:") + 64)
+        self.assertIn("data=", self.rnd.submitted["change_summary"])
+
     def test_a_weak_parent_keeps_full_retrain(self):
         self.configure_a_head(0.72)
         self.run_bridge(before_metrics={"macro_f1": 0.72}, after_metrics={"macro_f1": 0.90})
@@ -542,12 +588,21 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(any(item["step"] == "action_substitution"
                              for item in self.rnd.decision["local_fallbacks"]))
 
+    def matched_c_state(self, previous_rmse=90.0):
+        train_sha = state.checkpoint_sha256(self.rnd.data.train_path)
+        validation_sha = state.checkpoint_sha256(self.rnd.data.validation_path)
+        stage_key = "|".join(("unknown", train_sha, validation_sha))
+        return {"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
+                "previous_artifact_id": "previous",
+                "c_metric_history": [{"artifact_id": "previous", "stage_key": stage_key,
+                                      "validation_sha256": validation_sha,
+                                      "metrics": {"rmse": previous_rmse}, "groups": {}}]}
+
     def test_c_rollback_must_pass_condition_risk_gate(self):
         self.configure_c(action="rollback")
         self.rnd.selection = "previous"
         self.rnd.artifacts = [{"artifact_id": "previous", "artifact": {"checkpoint_paths": ["checkpoint.npz"]}}]
-        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
-                               "previous_artifact_id": "previous"},
+        self.run_bridge(saved=self.matched_c_state(),
                         before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
                         after_metrics={"rmse": 90.0, "nasa_score": 2000.0, "max_overestimate": 20.0})
         self.assertFalse(self.rnd.decision["condition_risk_gate"]["accepted"])
@@ -558,13 +613,145 @@ class BridgeTests(unittest.TestCase):
         self.configure_c(action="rollback")
         self.rnd.selection = "previous"
         self.rnd.artifacts = [{"artifact_id": "previous", "artifact": {"checkpoint_paths": ["checkpoint.npz"]}}]
-        self.run_bridge(saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "C",
-                               "previous_artifact_id": "previous"},
+        self.run_bridge(saved=self.matched_c_state(),
                         before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
                         after_metrics={"rmse": 90.0, "nasa_score": 900.0, "max_overestimate": 9.0})
         self.assertTrue(self.rnd.decision["condition_risk_gate"]["accepted"])
         self.assertEqual(self.rnd.final["selected_artifact_id"], "previous")
         self.assertEqual(self.rnd.decision["decision"], "rollback")
+
+    def test_c_sub_one_percent_matched_recovery_is_allowed_but_cross_stage_is_not(self):
+        self.configure_c(action="keep")
+        self.rnd.selection = "previous"
+        self.rnd.artifacts = [{"artifact_id": "previous", "artifact": {"checkpoint_paths": ["checkpoint.npz"]}}]
+        saved = self.matched_c_state(previous_rmse=99.5)
+        self.run_bridge(saved=saved,
+                        before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
+                        after_metrics={"rmse": 99.5, "nasa_score": 900.0, "max_overestimate": 9.0})
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "previous")
+        self.assertTrue(self.rnd.decision["local_safety_gate"]["accepted"])
+
+        other = deepcopy(saved)
+        other["c_metric_history"][0]["stage_key"] = "another-stage|other|data"
+        diagnosis = sdk_runner._c_rule_action(
+            {"keep": {}, "rollback": {}, "condition_finetune": {}}, other,
+            {"stage_id": "unknown"}, {"train_sha256": "train", "validation_sha256": "validation"},
+            {"metrics": {"rmse": 100.0}}, "previous")
+        self.assertEqual(diagnosis["recommended_action"], "condition_finetune")
+        self.assertIsNone(diagnosis["matched_rollback"])
+
+    def test_c_persistent_baseline_guard_recovers_sub_percent_same_stage_regression(self):
+        self.configure_c(action="keep")
+        self.rnd.selection = "previous"
+        self.rnd.artifacts = [{"artifact_id": "previous", "artifact": {"checkpoint_paths": ["checkpoint.npz"]}}]
+        saved = self.matched_c_state(previous_rmse=99.5)
+        saved["c_baseline_artifact_id"] = "previous"
+        # 即使没有 previous 的同阶段历史，也不能丢掉官方根父防护。
+        saved["c_metric_history"] = []
+        self.run_bridge(saved=saved,
+                        before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
+                        after_metrics={"rmse": 99.5, "nasa_score": 1100.0, "max_overestimate": 11.0})
+        self.assertEqual(self.rnd.decision["action"]["name"], "rollback")
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "previous")
+        self.assertTrue(self.rnd.decision["baseline_guard"]["accepted"])
+        self.assertFalse(self.rnd.decision["condition_risk_gate"]["accepted"])
+        self.assertEqual(self.rnd.decision["baseline_guard"]["stage_key"],
+                         self.rnd.decision["data_summary"].get("stage_id", "unknown") + "|" +
+                         self.rnd.decision["data_summary"]["train_sha256"] + "|" +
+                         self.rnd.decision["data_summary"]["validation_sha256"])
+        self.assertEqual(self.rnd.saved["c_baseline_artifact_id"], "previous")
+        self.assertEqual(len(self.rnd.saved["c_baseline_guards"]), 1)
+
+    def test_root_recovery_requires_strict_rmse_improvement(self):
+        self.assertFalse(sdk_runner._strict_rmse_recovery(
+            {"metrics": {"rmse": 100.0}}, {"metrics": {"rmse": 100.0}}))
+        self.assertTrue(sdk_runner._strict_rmse_recovery(
+            {"metrics": {"rmse": 100.0}}, {"metrics": {"rmse": 99.999}}))
+        self.assertFalse(sdk_runner._strict_rmse_recovery(
+            {"metrics": {}}, {"metrics": {"rmse": 99.0}}))
+
+    def test_root_recovery_cannot_be_vetoed_by_model_selection(self):
+        self.configure_c(action="keep")
+        self.rnd.selection = "parent"
+        self.rnd.artifacts = [{"artifact_id": "previous", "artifact": {"checkpoint_paths": ["checkpoint.npz"]}}]
+        saved = self.matched_c_state(previous_rmse=99.5)
+        saved["c_baseline_artifact_id"] = "previous"
+        saved["c_metric_history"] = []
+        self.run_bridge(saved=saved,
+                        before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
+                        after_metrics={"rmse": 99.5, "nasa_score": 1100.0, "max_overestimate": 11.0})
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "previous")
+        self.assertTrue(self.rnd.decision["root_recovery_forced"])
+        self.assertEqual(self.rnd.decision["decision"], "rollback")
+        self.assertEqual(len(self.rnd.final["model_call_ids"]), 1)
+        self.assertTrue(any(item["step"] == "root_recovery_selection"
+                            for item in self.rnd.decision["local_fallbacks"]))
+
+    def test_failed_root_guard_is_cached_and_not_reevaluated(self):
+        self.configure_c(action="keep")
+        self.rnd.artifacts = [{"artifact_id": "previous", "artifact": {"checkpoint_paths": ["checkpoint.npz"]}}]
+        saved = self.matched_c_state(previous_rmse=99.5)
+        saved["c_baseline_artifact_id"] = "previous"
+        saved["c_metric_history"] = []
+        self.run_bridge(saved=saved, root_evaluation_error=baseline.BaselineError("root evaluation failed"),
+                        before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
+                        after_metrics={"rmse": 99.5, "nasa_score": 1100.0, "max_overestimate": 11.0})
+        self.assertFalse(self.rnd.saved["c_baseline_guards"][0]["accepted"])
+        self.assertEqual(self.rnd.saved["c_baseline_guards"][0]["policy"],
+                         sdk_runner.ROOT_GUARD_POLICY)
+        self.assertEqual(len(self.rnd.saved["c_stage_attempts"]), 1)
+
+        saved = self.rnd.saved
+        self.rnd.round_index = 2
+        self.rnd.selection = "parent"
+        self.rnd.restored.clear()
+        self.run_bridge(saved=saved,
+                        before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0})
+        self.assertEqual(self.evaluate_mock.call_count, 0)
+        self.assertEqual(self.rnd.restored, [])
+        self.assertEqual(self.rnd.decision["action"]["name"], "keep")
+
+    def test_failed_c_training_is_recorded_and_not_retried(self):
+        self.configure_c()
+        self.run_bridge(training_error=baseline.BaselineError("deterministic config failure"),
+                        before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0})
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
+        self.assertEqual(len(self.rnd.saved["c_stage_attempts"]), 1)
+        self.assertEqual(self.rnd.saved["c_stage_attempts"][0]["error"],
+                         "deterministic config failure")
+        self.assertIsNone(self.rnd.decision["training_report"])
+
+        saved = self.rnd.saved
+        self.rnd.round_index = 2
+        self.rnd.selection = "parent"
+        self.evaluate_mock.reset_mock()
+        self.run_bridge(saved=saved,
+                        before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0})
+        self.assertEqual(self.rnd.decision["action"]["name"], "keep")
+        self.assertFalse(hasattr(self, "training_call"))
+        self.assertEqual(self.evaluate_mock.call_count, 0)
+        self.assertEqual(len(self.rnd.saved["c_stage_attempts"]), 1)
+
+    def test_c_one_call_compact_prompt_and_parent_cache(self):
+        self.configure_c()
+        self.run_bridge(before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0},
+                        after_metrics={"rmse": 90.0, "nasa_score": 900.0, "max_overestimate": 9.0})
+        self.assertEqual(len(self.rnd.decision["model_calls"]), 1)
+        self.assertLess(self.rnd.decision["model_prompt_chars"], 5000)
+        self.assertEqual(len(self.rnd.saved["parent_evaluations"]), 1)
+        self.assertEqual(len(self.rnd.saved["c_stage_attempts"]), 1)
+        saved = self.rnd.saved
+        self.evaluate_mock.reset_mock()
+        del self.training_call
+        self.rnd.round_index = 2
+        self.rnd.selection = "parent"
+        self.run_bridge(saved=saved,
+                        before_metrics={"rmse": 100.0, "nasa_score": 1000.0, "max_overestimate": 10.0})
+        self.assertFalse(hasattr(self, "training_call"))
+        self.assertEqual(self.evaluate_mock.call_count, 0)
+        self.assertTrue(self.rnd.decision["parent_evaluation_cached"])
+        self.assertEqual(self.rnd.decision["action"]["name"], "keep")
+        self.assertEqual(len(self.rnd.decision["model_calls"]), 1)
 
 
 class ContractTests(unittest.TestCase):

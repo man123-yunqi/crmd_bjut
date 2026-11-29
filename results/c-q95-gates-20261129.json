@@ -1,0 +1,114 @@
+{
+  "parent": {
+    "rows": 23049,
+    "target_unit": "cycles",
+    "groups": {
+      "target:low": {
+        "support": 7738,
+        "rmse": 33.70598061233007,
+        "mae": 24.164800133217565,
+        "mean_signed_error": 19.446076682905993,
+        "overestimate_fraction": 0.7100025846471957
+      },
+      "target:mid": {
+        "support": 7712,
+        "rmse": 40.03796677482813,
+        "mae": 31.514901249791258,
+        "mean_signed_error": 22.20427150705464,
+        "overestimate_fraction": 0.7533713692946058
+      },
+      "target:high": {
+        "support": 7599,
+        "rmse": 71.6121756213933,
+        "mae": 54.68151005291092,
+        "mean_signed_error": -42.87586597818649,
+        "overestimate_fraction": 0.21094880905382288
+      }
+    },
+    "metrics": {
+      "rmse": 51.07364086724177,
+      "mae": 36.685102900832916,
+      "mean_signed_error": -0.1779089042260922,
+      "overestimate_fraction": 0.5599809102347173,
+      "positive_error_p99": 97.36495953169938,
+      "max_overestimate": 189.15453601200284,
+      "nasa_score": 3805775450.611127
+    },
+    "checkpoint": "E:\\share\\verify\\parent-official.npz"
+  },
+  "candidate": {
+    "rows": 23049,
+    "target_unit": "cycles",
+    "groups": {
+      "target:low": {
+        "support": 7738,
+        "rmse": 27.501810759837507,
+        "mae": 17.952312363318164,
+        "mean_signed_error": 12.350276233881248,
+        "overestimate_fraction": 0.6546911346601189
+      },
+      "target:mid": {
+        "support": 7712,
+        "rmse": 38.69918088692818,
+        "mae": 30.79477436735467,
+        "mean_signed_error": 19.462304677521143,
+        "overestimate_fraction": 0.7291234439834025
+      },
+      "target:high": {
+        "support": 7599,
+        "rmse": 64.27281718750633,
+        "mae": 48.49791427695318,
+        "mean_signed_error": -35.68461840576822,
+        "overestimate_fraction": 0.24674299249901302
+      }
+    },
+    "metrics": {
+      "rmse": 46.01040988543096,
+      "mae": 32.31983789227136,
+      "mean_signed_error": -1.1066720506146255,
+      "overestimate_fraction": 0.5450995704802811,
+      "positive_error_p99": 91.62284720886109,
+      "max_overestimate": 165.80838993181573,
+      "nasa_score": 1158894463.43307
+    },
+    "checkpoint": "E:\\share\\v10c\\runs\\q95_e60\\checkpoint.npz"
+  },
+  "gate": {
+    "accepted": true,
+    "metric": "rmse",
+    "direction": "lower",
+    "before": 51.07364086724177,
+    "candidate": 46.01040988543096,
+    "improvement": 0.0991358927195325,
+    "delta": -5.063230981810811,
+    "metric_ok": true,
+    "groups_ok": true,
+    "resource_ok": true,
+    "group_deltas": {
+      "target:low": -0.18406732988575333,
+      "target:mid": -0.03343790895849486,
+      "target:high": -0.10248757798798705
+    },
+    "skipped_groups": [],
+    "min_group_support": 20,
+    "worst_group": "target:mid",
+    "reasons": [
+      "primary metric improved and worst group stayed within limits"
+    ]
+  },
+  "risk": {
+    "accepted": true,
+    "comparisons": {
+      "nasa_score": {
+        "before": 3805775450.611127,
+        "candidate": 1158894463.43307
+      },
+      "max_overestimate": {
+        "before": 189.15453601200284,
+        "candidate": 165.80838993181573
+      }
+    },
+    "reasons": [],
+    "scope": "本队 C 工况实验的额外保守采用约束，不是官方评分规则"
+  }
+}

@@ -1,0 +1,128 @@
+{
+  "rounds": [
+    {
+      "round": 1,
+      "decision": "accept",
+      "action": "condition_finetune",
+      "selected": "offline-candidate-1-0",
+      "calls": 1,
+      "prompt_chars": 2343,
+      "parent_cache": false,
+      "train_seconds": 5.989908300001844,
+      "elapsed": 13.456001999998989,
+      "candidate_count": 1
+    },
+    {
+      "round": 2,
+      "decision": "keep",
+      "action": "keep",
+      "selected": "offline-candidate-1-0",
+      "calls": 1,
+      "prompt_chars": 1443,
+      "parent_cache": false,
+      "train_seconds": null,
+      "elapsed": 7.0532208000004175,
+      "candidate_count": 1
+    },
+    {
+      "round": 3,
+      "decision": "keep",
+      "action": "keep",
+      "selected": "offline-candidate-1-0",
+      "calls": 1,
+      "prompt_chars": 1443,
+      "parent_cache": true,
+      "train_seconds": null,
+      "elapsed": 6.685742000001483,
+      "candidate_count": 1
+    },
+    {
+      "round": 4,
+      "decision": "keep",
+      "action": "keep",
+      "selected": "offline-candidate-1-0",
+      "calls": 1,
+      "prompt_chars": 1443,
+      "parent_cache": true,
+      "train_seconds": null,
+      "elapsed": 6.746234399997775,
+      "candidate_count": 1
+    },
+    {
+      "round": 5,
+      "decision": "keep",
+      "action": "keep",
+      "selected": "offline-candidate-1-0",
+      "calls": 1,
+      "prompt_chars": 1443,
+      "parent_cache": true,
+      "train_seconds": null,
+      "elapsed": 6.750393899998016,
+      "candidate_count": 1
+    },
+    {
+      "round": 6,
+      "decision": "keep",
+      "action": "keep",
+      "selected": "offline-candidate-1-0",
+      "calls": 1,
+      "prompt_chars": 1443,
+      "parent_cache": true,
+      "train_seconds": null,
+      "elapsed": 6.433087000001251,
+      "candidate_count": 1
+    },
+    {
+      "round": 7,
+      "decision": "keep",
+      "action": "keep",
+      "selected": "offline-candidate-1-0",
+      "calls": 1,
+      "prompt_chars": 1443,
+      "parent_cache": true,
+      "train_seconds": null,
+      "elapsed": 6.305317500002275,
+      "candidate_count": 1
+    },
+    {
+      "round": 8,
+      "decision": "keep",
+      "action": "keep",
+      "selected": "offline-candidate-1-0",
+      "calls": 1,
+      "prompt_chars": 1443,
+      "parent_cache": true,
+      "train_seconds": null,
+      "elapsed": 6.305317500002275,
+      "candidate_count": 1
+    },
+    {
+      "round": 9,
+      "decision": "keep",
+      "action": "keep",
+      "selected": "offline-candidate-1-0",
+      "calls": 1,
+      "prompt_chars": 1443,
+      "parent_cache": true,
+      "train_seconds": null,
+      "elapsed": 7.711536399998295,
+      "candidate_count": 1
+    },
+    {
+      "round": 10,
+      "decision": "keep",
+      "action": "keep",
+      "selected": "offline-candidate-1-0",
+      "calls": 1,
+      "prompt_chars": 1443,
+      "parent_cache": true,
+      "train_seconds": null,
+      "elapsed": 6.870455399999628,
+      "candidate_count": 1
+    }
+  ],
+  "wall_seconds": 592.4285114000013,
+  "calls": 10,
+  "candidate_count": 1,
+  "selected": "offline-candidate-1-0"
+}

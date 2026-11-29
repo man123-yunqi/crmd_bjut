@@ -79,6 +79,29 @@ def condition_from_meta(meta):
             "settings_mean": settings_mean, "settings_std": settings_std, "rows": stored["rows"]}
 
 
+def condition_cap_from_meta(meta):
+    """Training-fitted per-condition prediction ceilings, or None for old checkpoints."""
+    stored = meta.get("condition_predict_cap")
+    if stored is None:
+        return None
+    if not isinstance(stored, dict) or stored.get("method") != "condition_target_quantile":
+        raise ValueError("invalid condition prediction cap")
+    quantile = stored.get("quantile")
+    if (isinstance(quantile, bool) or not isinstance(quantile, (int, float))
+            or not math.isfinite(quantile) or not 0 < quantile <= 1):
+        raise ValueError("invalid condition prediction cap quantile")
+    caps = np.asarray(stored.get("caps"), dtype=np.float64)
+    condition = condition_from_meta(meta)
+    if condition is None or caps.shape != (len(condition["centers"]),):
+        raise ValueError("condition prediction cap requires matching condition normalization")
+    if not np.all(np.isfinite(caps)) or np.any(caps <= 0):
+        raise ValueError("invalid condition prediction cap values")
+    if type(stored.get("rows")) is not int or stored["rows"] <= 0:
+        raise ValueError("invalid condition prediction cap row count")
+    return {"method": stored["method"], "quantile": float(quantile), "caps": caps,
+            "rows": stored["rows"]}
+
+
 def blend_from_meta(meta):
     """Return the stored conservative parent blend or None."""
     stored = meta.get("parent_blend")
@@ -188,9 +211,11 @@ class Model:
                      "target_mean": target_mean,
                      "target_scale": target_scale,
                      "condition_normalization": None,
+                     "condition_predict_cap": None,
                      "parent_blend": None,
                      "predict_cap": None}
         self.condition = None
+        self.condition_cap = None
         self.blend = None
         self.cap = None
         self.validate()
@@ -271,6 +296,16 @@ class Model:
             raise ValueError("invalid checkpoint prediction cap")
         if cap != self.cap:
             raise ValueError("checkpoint prediction cap state mismatch")
+        stored_condition_cap = condition_cap_from_meta(m)
+        if (self.condition_cap is None) != (stored_condition_cap is None):
+            raise ValueError("checkpoint condition prediction cap state mismatch")
+        if stored_condition_cap is not None:
+            if not np.array_equal(self.condition_cap["caps"], stored_condition_cap["caps"]):
+                raise ValueError("checkpoint condition prediction caps do not match metadata")
+            if self.condition_cap["quantile"] != stored_condition_cap["quantile"]:
+                raise ValueError("checkpoint condition prediction cap quantile mismatch")
+            if cap is not None:
+                raise ValueError("global and condition prediction caps are mutually exclusive")
 
     def set_parent_blend(self, parent, alpha, confidence=None):
         """Anchor predictions to a stored parent network with weight alpha on this model."""
@@ -303,8 +338,28 @@ class Model:
         value = float(value)
         if not math.isfinite(value) or value <= 0:
             raise ValueError("prediction cap must be a positive finite number")
+        self.meta["condition_predict_cap"] = None
+        self.condition_cap = None
         self.meta["predict_cap"] = value
         self.cap = value
+        self.validate()
+
+    def set_condition_predict_cap(self, quantile, caps, rows):
+        """Set per-condition ceilings estimated exclusively from training targets."""
+        quantile = float(quantile)
+        caps = np.asarray(caps, dtype=np.float64)
+        if self.condition is None:
+            raise ValueError("condition prediction cap requires condition normalization")
+        if not math.isfinite(quantile) or not 0 < quantile <= 1:
+            raise ValueError("condition prediction cap quantile must be in (0, 1]")
+        if caps.shape != (len(self.condition["centers"]),) or not np.all(np.isfinite(caps)) or np.any(caps <= 0):
+            raise ValueError("invalid condition prediction caps")
+        self.meta["predict_cap"] = None
+        self.cap = None
+        payload = {"method": "condition_target_quantile", "quantile": quantile,
+                   "caps": caps.tolist(), "rows": int(rows)}
+        self.meta["condition_predict_cap"] = payload
+        self.condition_cap = condition_cap_from_meta(self.meta)
         self.validate()
 
     def set_condition_normalization(self, centers, sensor_mean, sensor_std, rows, columns="prefix3",
@@ -323,18 +378,26 @@ class Model:
         self.condition = condition_from_meta(self.meta)
         self.validate()
 
+    def condition_labels(self, x):
+        if self.condition is None:
+            raise ValueError("condition normalization is not configured")
+        if x.ndim != 2 or x.shape[1] != len(self.meta["paths"]) or not np.all(np.isfinite(x)):
+            raise ValueError("invalid feature matrix")
+        cond = self.condition
+        if cond["columns"] == "settings":
+            base = (x[:, -3:] - cond["settings_mean"]) / cond["settings_std"]
+        else:
+            base = x[:, :3]
+        distances = ((base[:, None, :] - cond["centers"][None, :, :]) ** 2).sum(axis=2)
+        return distances.argmin(axis=1)
+
     def normalized(self, x):
         if x.ndim != 2 or x.shape[1] != len(self.meta["paths"]) or not np.all(np.isfinite(x)):
             raise ValueError("invalid feature matrix")
         scaled = np.clip((x - self.mean) / self.scale, -10, 10)
         if self.condition is not None:
             cond = self.condition
-            if cond["columns"] == "settings":
-                base = (x[:, -3:] - cond["settings_mean"]) / cond["settings_std"]
-            else:
-                base = x[:, :3]
-            distances = ((base[:, None, :] - cond["centers"][None, :, :]) ** 2).sum(axis=2)
-            labels = distances.argmin(axis=1)
+            labels = self.condition_labels(x)
             scaled = scaled.copy()
             if cond["columns"] == "settings":
                 scaled[:, :21] = np.clip(
@@ -348,19 +411,31 @@ class Model:
         hidden = np.tanh(x @ self.params["w1"] + self.params["b1"])
         return hidden, hidden @ self.params["w2"] + self.params["b2"]
 
-    def fit(self, x, y, epochs):
-        if type(epochs) is not int or not 1 <= epochs <= 10000:
-            raise ValueError("epochs must be between 1 and 10000")
-        x = self.normalized(x)
-        if y.shape != (len(x),) or not len(x):
+    def prepare(self, x, y):
+        """Normalize features and encode targets once for repeated epochs."""
+        prepared_x = self.normalized(x)
+        if y.shape != (len(prepared_x),) or not len(prepared_x):
             raise ValueError("target shape mismatch")
         if self.meta["task"] == "regression":
             encoded = _encode_target(y, self.meta.get("target_transform", "none"))
-            target = (encoded - self.meta["target_mean"]) / self.meta["target_scale"]
+            prepared_y = (encoded - self.meta["target_mean"]) / self.meta["target_scale"]
         else:
             if np.any(y < 0) or np.any(y >= len(self.meta["classes"])):
                 raise ValueError("unknown class")
-            target = y
+            prepared_y = y
+        return prepared_x, prepared_y
+
+    def fit(self, x, y, epochs):
+        if type(epochs) is not int or not 1 <= epochs <= 10000:
+            raise ValueError("epochs must be between 1 and 10000")
+        prepared_x, prepared_y = self.prepare(x, y)
+        return self.fit_prepared(prepared_x, prepared_y, epochs)
+
+    def fit_prepared(self, x, target, epochs):
+        if type(epochs) is not int or not 1 <= epochs <= 10000:
+            raise ValueError("epochs must be between 1 and 10000")
+        if target.shape != (len(x),) or not len(x):
+            raise ValueError("target shape mismatch")
         epoch_losses = []
         for _ in range(epochs):
             # Epoch-indexed shuffling makes split/resumed execution reproduce a continuous run.
@@ -451,6 +526,8 @@ class Model:
             parent_value = np.maximum(parent_logits[:, 0] * parent["target_scale"] + parent["target_mean"], 0.0)
             weights = self._blend_weights(x, value)
             value = weights * value + (1.0 - weights) * parent_value
+        if self.condition_cap is not None:
+            value = np.minimum(value, self.condition_cap["caps"][self.condition_labels(x)])
         if self.cap is not None:
             value = np.minimum(value, self.cap)
         return value
@@ -490,6 +567,7 @@ class Model:
             model.second = {k: arrays["adam_second_" + k].copy() for k in PARAMETERS}
             model.mean, model.scale = arrays["mean"].copy(), arrays["scale"].copy()
             model.condition = condition_from_meta(model.meta)
+            model.condition_cap = condition_cap_from_meta(model.meta)
             model.blend = blend_from_meta(model.meta)
             model.cap = model.meta.get("predict_cap")
         model.validate()
