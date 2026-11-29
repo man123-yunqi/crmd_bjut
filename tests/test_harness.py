@@ -259,16 +259,15 @@ class ActionTests(unittest.TestCase):
         config["actions"]["learning_rate"] = 0.001
         data = {"paths": [f"f{i}" for i in range(24)]}
         action = actions.sdk_options(config, {}, data, [])["condition_finetune"]
-        self.assertEqual((action["epochs"], action["learning_rate"], action["batch_size"]), (150, 0.001, 256))
+        self.assertEqual((action["epochs"], action["learning_rate"], action["batch_size"]), (60, 0.0015, 512))
         self.assertEqual(action["extra_train_args"], ["--condition-normalize", "kmeans6", "--condition-clusters", "6",
-                                                     "--condition-columns", "settings", "--parent-blend-alpha", "0.8",
-                                                     "--blend-confidence", "prediction", "--blend-taper-low", "200",
-                                                     "--blend-taper-high", "340", "--blend-minimum-alpha", "0.35"])
+                                                     "--condition-columns", "settings", "--predict-cap", "250"])
+        self.assertNotIn("--parent-blend-alpha", action["extra_train_args"])
         for meta in ({"condition_normalization": {"method": "kmeans6"}},
                      {"condition_normalization": {"method": "kmeans6"}, "parent_blend": {"alpha": 0.25}}):
             with self.subTest(parent=meta):
                 continued = actions.sdk_options(config, meta, data, [])["condition_finetune"]
-                self.assertEqual(continued["extra_train_args"], [])
+                self.assertEqual(continued["extra_train_args"], ["--predict-cap", "250"])
         for meta in ({"parent_blend": {"alpha": 0.25}}, {"target_calibration": {"slope": 1}},
                      {"target_transform": "log1p"}, {"predict_cap": 300.0}):
             with self.subTest(parent=meta):
