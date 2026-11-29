@@ -226,7 +226,8 @@ ROOT_GUARD_POLICY = "trusted_root_strict_same_stage_rmse_recovery_v2"
 
 
 def _c_rule_action(options: dict, saved: dict, data_summary: dict, data_hashes: dict,
-                   before: dict, previous_id: str | None) -> dict:
+                   before: dict, previous_id: str | None, baseline_guard: dict | None = None,
+                   parent_advantage_skip: float = 0.08) -> dict:
     """Bounded C controller: one fit per stage, and only matched-slice recovery.
 
     This replaces the first LLM diagnosis for C, not the required final model call.
@@ -249,21 +250,37 @@ def _c_rule_action(options: dict, saved: dict, data_summary: dict, data_hashes: 
     if matched is not None:
         action = "rollback"
         rationale = "同一阶段、同一验证数据上历史产物 RMSE 更低，执行可复测的保守恢复"
+        advantage = None
     else:
-        attempted = next((item for item in saved.get("c_stage_attempts", [])
-                          if item.get("stage_key") == stage_key), None)
-        if attempted is not None:
+        baseline_rmse = gates._primary((baseline_guard or {}).get("metrics", {}), "rmse")
+        advantage = None
+        if (current is not None and baseline_rmse is not None and baseline_rmse > 0
+                and not (baseline_guard or {}).get("accepted")):
+            advantage = (baseline_rmse - current) / baseline_rmse
+        if (advantage is not None and parent_advantage_skip > 0
+                and advantage >= parent_advantage_skip):
             action = "keep"
-            rationale = f"本阶段同批数据已尝试一次有界训练（第 {attempted.get('round_index')} 轮），不重复消耗训练与评测资源"
-        elif "condition_finetune" in options:
-            action = "condition_finetune"
-            rationale = "本阶段尚未完成有界训练；仅拟合当前训练数据统计并尝试一次条件化短续训"
+            rationale = (
+                f"当前父模型在同阶段已比官方根父好 {advantage:.2%}，达到继续训练的 "
+                f"{parent_advantage_skip:.0%} 门槛；保留稳定父模型，避免为边际收益重复训练和换模"
+            )
         else:
-            action = "keep"
-            rationale = "没有可用的条件化训练动作，保守保留父模型"
+            attempted = next((item for item in saved.get("c_stage_attempts", [])
+                              if item.get("stage_key") == stage_key), None)
+            if attempted is not None:
+                action = "keep"
+                rationale = f"本阶段同批数据已尝试一次有界训练（第 {attempted.get('round_index')} 轮），不重复消耗训练与评测资源"
+            elif "condition_finetune" in options:
+                action = "condition_finetune"
+                rationale = "本阶段尚未完成有界训练；仅拟合当前训练数据统计并尝试一次条件化短续训"
+            else:
+                action = "keep"
+                rationale = "没有可用的条件化训练动作，保守保留父模型"
     return {"recommended_action": action, "cause": "C 阶段内有界策略",
             "rationale": rationale, "matched_rollback": matched,
-            "stage_key": stage_key, "controller": "c_stage_once_v1"}
+            "stage_key": stage_key, "controller": "c_stage_once_v1",
+            "parent_advantage": (round(advantage, 6) if advantage is not None else None),
+            "parent_advantage_skip": parent_advantage_skip}
 
 
 def _c_selection_evidence(eligible: list[str], rnd, action: dict, before: dict,
@@ -516,7 +533,11 @@ def train(rnd):
         new_shift = gas_batch["evidence"]["shift"]
     diagnostic_call = None
     if rnd.dataset_key == "C":
-        diagnosis = _c_rule_action(options, saved, data_summary, data_hashes, before, previous_id)
+        diagnosis = _c_rule_action(
+            options, saved, data_summary, data_hashes, before, previous_id,
+            baseline_guard=baseline_guard,
+            parent_advantage_skip=float(config.get("actions", {}).get("c_parent_advantage_skip", 0.08)),
+        )
         if baseline_guard and baseline_guard["accepted"]:
             diagnosis = {"drift_detected": True, "severity": "high", "cause": "same_stage_baseline_regression",
                          "recommended_action": "rollback",

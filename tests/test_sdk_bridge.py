@@ -662,6 +662,39 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.rnd.saved["c_baseline_artifact_id"], "previous")
         self.assertEqual(len(self.rnd.saved["c_baseline_guards"]), 1)
 
+    def test_c_parent_advantage_controller_skips_marginal_training(self):
+        options = {"keep": {}, "rollback": {}, "condition_finetune": {}}
+        common = ({"stage_id": "s"}, {"train_sha256": "t", "validation_sha256": "v"})
+        diagnosis = sdk_runner._c_rule_action(
+            options, {}, *common, {"metrics": {"rmse": 46.0104098854}}, None,
+            baseline_guard={"accepted": False, "metrics": {"rmse": 51.0736408672}})
+        self.assertEqual(diagnosis["recommended_action"], "keep")
+        self.assertGreater(diagnosis["parent_advantage"], 0.09)
+        self.assertIsNone(diagnosis["matched_rollback"])
+
+        diagnosis = sdk_runner._c_rule_action(
+            options, {}, *common, {"metrics": {"rmse": 49.0}}, None,
+            baseline_guard={"accepted": False, "metrics": {"rmse": 51.0736408672}})
+        self.assertEqual(diagnosis["recommended_action"], "condition_finetune")
+
+    def test_c_parent_advantage_keeps_stable_parent_without_training(self):
+        self.configure_c(action="keep")
+        self.rnd.selection = "parent"
+        self.rnd.artifacts = [{"artifact_id": "previous",
+                               "artifact": {"checkpoint_paths": ["checkpoint.npz"]}}]
+        saved = self.matched_c_state(previous_rmse=99.5)
+        saved["c_baseline_artifact_id"] = "previous"
+        saved["c_metric_history"] = []
+        self.run_bridge(
+            saved=saved,
+            before_metrics={"rmse": 46.0104098854, "nasa_score": 1000.0, "max_overestimate": 10.0},
+            after_metrics={"rmse": 51.0736408672, "nasa_score": 1200.0, "max_overestimate": 12.0})
+        self.assertFalse(hasattr(self, "training_call"))
+        self.assertEqual(self.rnd.decision["action"]["name"], "keep")
+        self.assertEqual(self.rnd.decision["diagnosis"]["parent_advantage"],
+                         round((51.0736408672 - 46.0104098854) / 51.0736408672, 6))
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
+
     def test_root_recovery_requires_strict_rmse_improvement(self):
         self.assertFalse(sdk_runner._strict_rmse_recovery(
             {"metrics": {"rmse": 100.0}}, {"metrics": {"rmse": 100.0}}))

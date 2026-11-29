@@ -1,0 +1,56 @@
+{
+  "date": "2026-11-29",
+  "task": "C",
+  "purpose": "Explore additional resource-efficiency and worst-stage protections without consuming formal platform evaluations.",
+  "epoch_sweep": [
+    {
+      "epochs": 20,
+      "rmse": 46.37366396391065,
+      "mae": 32.884811371904505,
+      "train_seconds": 5.40759607200016,
+      "checkpoint_sha256": "sha256:2eb6549c05705eab74af817d4919f9f6a67a9eb1bf83595244a93992da9d41dc"
+    },
+    {
+      "epochs": 30,
+      "rmse": 46.49029336888046,
+      "mae": 32.89669496486091,
+      "train_seconds": 7.20786248800141,
+      "checkpoint_sha256": "sha256:9a3104f0d0de8caac374852d70bf97e5d6f300b6a55dea03d9b0181f4b93c835"
+    },
+    {
+      "epochs": 40,
+      "rmse": 46.24910513667301,
+      "mae": 32.863883869846795,
+      "train_seconds": 9.70663114600029,
+      "checkpoint_sha256": "sha256:3ccf7e0f00f6a45ec735c8e8f7e2039cf24563634de56ef5cda9f69022967b9a"
+    },
+    {
+      "epochs": 60,
+      "rmse": 46.01040988543096,
+      "mae": 32.31983789227135,
+      "train_seconds": 13.264,
+      "note": "Production setting; matches the independent NumPy and VM reproductions."
+    }
+  ],
+  "repeat_training_from_q95_parent": {
+    "parent_rmse": 46.01040988543096,
+    "retrained_rmse": 46.104362052594745,
+    "observation": "Another 60-epoch fit from an already-conditioned parent is worse; repeated marginal training is not free quality."
+  },
+  "parent_advantage_skip": {
+    "config_key": "actions.c_parent_advantage_skip",
+    "threshold": 0.08,
+    "comparison": "Current parent RMSE versus the official root baseline on the same stage and byte-identical validation file.",
+    "behavior": "Keep the stable parent and skip training when the parent is at least 8% better than the same-stage official root; otherwise use the existing one-attempt condition_finetune policy.",
+    "safety": "Only uses locally measured same-stage metrics; never compares raw RMSE across stages. Missing or failed root-guard metrics disable the skip.",
+    "expected_effect": "Avoids marginal training/upload on stages where the parent already has a clear positive gain; exact formal savings depend on the hidden stage sequence and are not claimed."
+  },
+  "regression": {
+    "sdk_bridge_tests": 76,
+    "harness_tests": 22,
+    "c_task_tests": 44,
+    "repository_tests": 123,
+    "skipped": 5,
+    "compileall": "pass"
+  }
+}

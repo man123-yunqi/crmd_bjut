@@ -38,7 +38,8 @@
     "more_epochs": 60,
     "learning_rate": 0.001,
     "lower_lr_factor": 0.5,
-    "allow_rollback": true
+    "allow_rollback": true,
+    "c_parent_advantage_skip": 0.08
   },
   "llm": {
     "enabled": false,
