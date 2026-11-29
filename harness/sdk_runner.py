@@ -752,6 +752,21 @@ def train(rnd):
                           "model_selected_artifact_id": model_selected,
                           "selected_artifact_id": selected,
                           "reason": "模型选择不能否决已验证的根父恢复"})
+    # 同一阶段、同一验证文件上已证实更优的稳定历史产物同样是确定性恢复，
+    # 不能因为最终模型选择父模型而把恢复推迟到下一轮。
+    matched_recovery_forced = False
+    matched_target = (diagnosis.get("matched_rollback") or {}).get("artifact_id")
+    if (rnd.dataset_key == "C" and matched_target and matched_target in eligible
+            and not (baseline_guard and baseline_guard.get("accepted"))
+            and selected != matched_target):
+        matched_recovery_forced = True
+        model_selected = choice.get("selected_artifact_id") if isinstance(choice, dict) else None
+        selected = matched_target
+        reason = "安全控制：同一阶段、同一验证数据上稳定历史产物 RMSE 更低，强制恢复以缩短恢复时间。"
+        fallbacks.append({"step": "matched_recovery_selection",
+                          "model_selected_artifact_id": model_selected,
+                          "selected_artifact_id": selected,
+                          "reason": "模型选择不能否决已验证的同阶段稳定恢复"})
     if selected != rnd.parent.artifact_id:
         decision = "accept" if submitted and selected == submitted["artifact_id"] else "rollback"
     elif submitted:
@@ -775,6 +790,7 @@ def train(rnd):
               "training_report": training_report, "local_fallbacks": fallbacks,
               "parent_evaluation_cached": parent_evaluation_cached,
               "baseline_guard": baseline_guard, "root_recovery_forced": root_recovery_forced,
+              "matched_recovery_forced": matched_recovery_forced,
               "model_prompt_chars": sum(call.get("prompt_chars", 0) for call in calls),
               "elapsed_seconds": time.monotonic() - started}
     if gas_batch:

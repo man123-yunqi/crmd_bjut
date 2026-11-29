@@ -45,11 +45,19 @@
     "safety": "Only uses locally measured same-stage metrics; never compares raw RMSE across stages. Missing or failed root-guard metrics disable the skip.",
     "expected_effect": "Avoids marginal training/upload on stages where the parent already has a clear positive gain; exact formal savings depend on the hidden stage sequence and are not claimed."
   },
+  "matched_recovery": {
+    "record_flag": "matched_recovery_forced",
+    "fallback_step": "matched_recovery_selection",
+    "source": "previous artifact with the same stage_key and byte-identical validation file",
+    "condition": "matched RMSE is strictly lower than the current parent and the artifact is eligible",
+    "behavior": "Force the stable previous artifact even when the model selects the degraded parent; root-guard recovery takes precedence.",
+    "effect": "Completes same-stage recovery in the same round without a new training run or candidate evaluation."
+  },
   "regression": {
-    "sdk_bridge_tests": 76,
+    "sdk_bridge_tests": 77,
     "harness_tests": 22,
     "c_task_tests": 44,
-    "repository_tests": 123,
+    "repository_tests": 124,
     "skipped": 5,
     "compileall": "pass"
   }

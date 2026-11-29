@@ -720,6 +720,23 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(any(item["step"] == "root_recovery_selection"
                             for item in self.rnd.decision["local_fallbacks"]))
 
+    def test_matched_recovery_cannot_be_vetoed_by_model_selection(self):
+        self.configure_c(action="keep")
+        self.rnd.selection = "parent"
+        self.rnd.artifacts = [{"artifact_id": "previous",
+                               "artifact": {"checkpoint_paths": ["checkpoint.npz"]}}]
+        saved = self.matched_c_state(previous_rmse=99.5)
+        self.run_bridge(saved=saved,
+                        before_metrics={"rmse": 100.0, "nasa_score": 1000.0,
+                                        "max_overestimate": 10.0},
+                        after_metrics={"rmse": 99.5, "nasa_score": 900.0,
+                                       "max_overestimate": 9.0})
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "previous")
+        self.assertEqual(self.rnd.decision["decision"], "rollback")
+        self.assertTrue(self.rnd.decision["matched_recovery_forced"])
+        self.assertTrue(any(item["step"] == "matched_recovery_selection"
+                            for item in self.rnd.decision["local_fallbacks"]))
+
     def test_failed_root_guard_is_cached_and_not_reevaluated(self):
         self.configure_c(action="keep")
         self.rnd.artifacts = [{"artifact_id": "previous", "artifact": {"checkpoint_paths": ["checkpoint.npz"]}}]
