@@ -8,7 +8,7 @@ from statistics import mean
 import time
 
 import controlled_resume as run
-from a_evaluation import evaluate_once
+from a_evaluation import classification_metrics, evaluate_once
 from acetaldehyde_gain_head import AcetaldehydeGainHead, InsufficientEvidence, fit_head, load_head, save_head
 from contest_scoring import clip, recovery, stability, stage_gain
 from gas_drift_diagnostics import diagnose
@@ -18,6 +18,7 @@ ANCHOR_UPDATE_FRACTION = 0.5
 RETENTION_TARGET = 0.95
 ENVELOPE_CHOICES = {"gain_pair_envelope": 1, "gain_pair_two_centroids": 2}
 GAIN_CHOICES = ("gain_pair", "gain_pair_both", "gain_pair_consensus", *ENVELOPE_CHOICES)
+EARLY_GAIN_CHOICE = "gain_pair_early"
 
 
 def fit(parent, training, choice, refit_pair):
@@ -46,12 +47,14 @@ def auditable_metrics(model, data, cache, identity):
     return cache[key]
 
 
-def fit_candidate(parent, initial, initial_path, training, before, choice, dest):
-    if choice in GAIN_CHOICES:
+def fit_candidate(parent, initial, initial_path, training, before, choice, dest, *, initial_round=False):
+    if choice in GAIN_CHOICES or choice == EARLY_GAIN_CHOICE:
         wall, cpu = time.perf_counter(), time.process_time()
+        early = choice == EARLY_GAIN_CHOICE
         head = fit_head(training["x"], training["y"], run.CLASSES, bidirectional=choice != "gain_pair",
-                        consensus=choice not in ("gain_pair", "gain_pair_both"),
-                        envelope_centroids=ENVELOPE_CHOICES.get(choice, 0))
+                        consensus=choice not in ("gain_pair", "gain_pair_both") and not (early and initial_round),
+                        envelope_centroids=2 if early else ENVELOPE_CHOICES.get(choice, 0),
+                        extend_support=early)
         timing = {"wall_s": time.perf_counter() - wall, "cpu_s": time.process_time() - cpu}
         artifact = dest.with_suffix(".json")
         save_head(artifact, initial_path, head)
@@ -84,6 +87,9 @@ def replay(initial_path, scheduled, output, choice, *, anchors, drift_starts, ca
         same_parent_previous = (auditable_metrics(parent, previous_data, cache, parent_sha)
                                 if previous_data is not None else None)
         signal = run.trigger(before, same_parent_previous, len(fresh), budget)
+        if choice == EARLY_GAIN_CHOICE and index == 1 and budget and len(fresh) >= run.MIN_SUPPORT:
+            if any(item["class"] in ("class:Ethanol", "class:Acetaldehyde") for item in signal["weak"]):
+                signal = {**signal, "signal": True, "action": "retrain", "reason": "initial_supported_pair_error"}
         selected = before
         row = {"round": index, "stage": stage, "train_sha256": raw["sha256"],
                "validation_sha256": current["sha256"], "parent_sha256": parent_sha,
@@ -93,14 +99,17 @@ def replay(initial_path, scheduled, output, choice, *, anchors, drift_starts, ca
             training = run.select(raw, unique)
             try:
                 attempt = fit_candidate(parent, initial, initial_path, training, before,
-                                        choice, output / f"{choice}-{index:02}.npz")
+                                        choice, output / f"{choice}-{index:02}.npz", initial_round=index == 1)
             except InsufficientEvidence as exc:
                 row["blocked"] = str(exc)
         if attempt is not None:
             candidate, loaded, dest, digest, timing = attempt
-            if not run.np.array_equal(loaded.predict(current["x"]), candidate.predict(current["x"])):
+            loaded_probabilities = loaded.predict(current["x"])
+            if not run.np.array_equal(loaded_probabilities, candidate.predict(current["x"])):
                 raise RuntimeError("Candidate predictions changed after reload")
-            after = auditable_metrics(loaded, current, cache, digest)
+            after = classification_metrics(loaded.meta["classes"], current["y"], loaded_probabilities.argmax(axis=1))
+            if cache is not None:
+                cache[digest, current["sha256"]] = after
             gate = run.gates.compare(run.CONFIG, before, {**after, "training_seconds": timing["wall_s"]})
             failures = run.nonregression(before, after)
             old = {}
@@ -114,7 +123,7 @@ def replay(initial_path, scheduled, output, choice, *, anchors, drift_starts, ca
             passes_history = all(item["retention"] >= RETENTION_TARGET for item in old.values())
             row.update(candidate_file=dest.name, candidate_sha256=digest, candidate=after, original_gate=gate,
                        nonregression_failures=failures, historical=old, training=timing, decision="reject")
-            if choice in GAIN_CHOICES:
+            if choice in GAIN_CHOICES or choice == EARLY_GAIN_CHOICE:
                 row["calibration"] = {key: item for key, item in loaded.head.items()
                                       if key not in ("state", "confirmations", "support_envelope")}
             if gate["accepted"] and not failures and passes_history:
@@ -162,6 +171,8 @@ def main():
     parser.add_argument("--manifest", action="store_true")
     parser.add_argument("--protect-toluene", action="store_true", help="test one additional guarded update track")
     parser.add_argument("--gain-pair", action="store_true", help="test gain-invariant pair corrections")
+    parser.add_argument("--early-gain-pair", action="store_true",
+                        help="compare the two-centroid baseline with a small-sample correction from the first stage")
     parser.add_argument("--no-evaluation-cache", action="store_true", help="measure direct reevaluation")
     parser.add_argument("--diagnostic-archive", type=Path)
     args = parser.parse_args()
@@ -200,6 +211,10 @@ def main():
         choices.append("guarded")
     if args.gain_pair:
         choices.extend(GAIN_CHOICES)
+    if args.early_gain_pair:
+        if not args.gain_pair:
+            choices.append("gain_pair_two_centroids")
+        choices.append(EARLY_GAIN_CHOICE)
     for choice in choices:
         tracks[choice], final[choice] = replay(initial, scheduled, args.output, choice,
                                              anchors=anchors, drift_starts=drift_starts,

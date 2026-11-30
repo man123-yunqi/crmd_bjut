@@ -17,9 +17,15 @@ def relative_features(x):
     x = np.asarray(x, dtype=np.float64)
     if x.ndim != 2 or x.shape[1] != 128 or not np.all(np.isfinite(x)):
         raise ValueError("pair head requires finite 128-feature rows")
-    groups = np.sign(x.reshape(-1, 16, 8)) * np.log1p(np.abs(x.reshape(-1, 16, 8)))
-    scale = np.maximum(np.mean(np.abs(groups), axis=1, keepdims=True), 1e-8)
-    return (groups / scale).reshape(-1, 128)
+    groups = x.reshape(-1, 16, 8)
+    magnitude = np.abs(groups)
+    np.log1p(magnitude, out=magnitude)
+    scale = np.maximum(np.mean(magnitude, axis=1, keepdims=True), 1e-8)
+    np.copysign(magnitude, groups, out=magnitude)
+    # Match sign(x) * log1p(abs(x)), which returns positive zero for -0.0.
+    np.add(magnitude, 0.0, out=magnitude)
+    np.divide(magnitude, scale, out=magnitude)
+    return magnitude.reshape(-1, 128)
 
 
 def fit_pair_head(x, y, classes, regularization=1.0):
@@ -90,5 +96,11 @@ def pair_score(head, x, *, features=None):
     mean = np.asarray(head["mean"])
     scale = np.asarray(head["scale"])
     coefficients = np.asarray(head["coefficients"])
-    standardized = np.clip((transformed - mean) / scale, -10, 10)
+    standardized = standardize_features(transformed, mean, scale)
     return coefficients[0] + standardized @ coefficients[1:]
+
+
+def standardize_features(features, mean, scale):
+    standardized = features - mean
+    np.divide(standardized, scale, out=standardized)
+    return np.clip(standardized, -10, 10, out=standardized)

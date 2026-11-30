@@ -125,7 +125,9 @@ class Model:
     def normalized(self, x):
         if x.ndim != 2 or x.shape[1] != len(self.meta["paths"]) or not np.all(np.isfinite(x)):
             raise ValueError("invalid feature matrix")
-        return np.clip((x - self.mean) / self.scale, -10, 10)
+        normalized = x - self.mean
+        np.divide(normalized, self.scale, out=normalized)
+        return np.clip(normalized, -10, 10, out=normalized)
 
     def forward(self, x):
         hidden = np.tanh(x @ self.params["w1"] + self.params["b1"])
@@ -205,7 +207,7 @@ class Model:
         _, logits = self.forward(self.normalized(x))
         if self.meta["task"] == "classification":
             logits -= logits.max(axis=1, keepdims=True)
-            result = np.exp(logits)
+            result = np.exp(logits, out=logits)
             result /= result.sum(axis=1, keepdims=True)
             relative = relative_features(x) if "pair_head" in self.meta and "ethylene_head" in self.meta else None
             if "pair_head" in self.meta:

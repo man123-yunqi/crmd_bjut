@@ -1,6 +1,8 @@
 import unittest
 
-from acetaldehyde_gain_head import AcetaldehydeGainHead, InsufficientEvidence, fit_head, gain_invariant_features, np
+from acetaldehyde_gain_head import (
+    AcetaldehydeGainHead, InsufficientEvidence, finite_sample_limit, fit_head, gain_invariant_features, np,
+)
 
 CLASSES = ["Ethanol", "Acetaldehyde", "Toluene", "Ethylene", "Ammonia", "Acetone"]
 
@@ -75,6 +77,27 @@ class GainHeadTests(unittest.TestCase):
         envelope = {"centers": centers, "scales": np.ones((2, 128)), "limits": [0, 0]}
         model = AcetaldehydeGainHead(core, {**main, "support_envelope": envelope})
         np.testing.assert_array_equal(model.predict(x).argmax(axis=1), [1, 1, 2])
+
+    def test_extended_support_needs_pair_dominance_and_peak_evidence(self):
+        core = FixedCore()
+        core.predict = lambda x: np.array([
+            [1, 0, 0, 0, 0, 0], [.6, 0, .4, 0, 0, 0],
+            [1, 0, 0, 0, 0, 0], [.6, 0, .4, 0, 0, 0],
+        ])[:len(x)]
+        x = np.eye(128)[[0, 0, 1, 2]]
+        centers = np.zeros((2, 2, 128))
+        centers[1, 1] = gain_invariant_features(x)[3]
+        scales = np.ones((2, 128))
+        scales[1, 1] = .5
+        envelope = {"centers": centers, "scales": scales, "limits": [0, 0],
+                    "extended_limits": [1, 1], "peak_limits": [4, 4]}
+        state = [np.zeros(128), np.ones(128), np.r_[1, np.zeros(128)]]
+        model = AcetaldehydeGainHead(core, {"state": state, "threshold": .5, "support_envelope": envelope})
+        np.testing.assert_array_equal(model.predict(x).argmax(axis=1), [1, 0, 0, 1])
+
+    def test_finite_sample_limit_uses_a_held_out_order_statistic(self):
+        self.assertEqual(finite_sample_limit(np.arange(15)), 14)
+        self.assertEqual(finite_sample_limit(np.arange(30)), 27)
 
 
 if __name__ == "__main__":

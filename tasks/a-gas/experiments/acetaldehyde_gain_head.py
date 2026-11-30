@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from controlled_resume import Model, checkpoint_digest, np
+from baselines.pair_head import standardize_features
 from baselines.within_sensor_head import _fit_linear, _score
 
 RULE = "task-a/acetaldehyde-gain/v2"
@@ -25,7 +26,8 @@ def gain_invariant_features(x):
     groups = values.reshape(-1, 16, 8)
     divisor = np.max(np.abs(groups), axis=2, keepdims=True)
     ratios = np.divide(groups, divisor, out=np.zeros_like(groups), where=divisor > 0)
-    return np.arcsinh(10 * ratios).reshape(-1, 128)
+    ratios *= 10
+    return np.arcsinh(ratios, out=ratios).reshape(-1, 128)
 
 
 def fit_rule(features, labels, folds, *, bidirectional):
@@ -59,23 +61,43 @@ def envelope_distance(rows, centers, scale):
     return np.minimum.reduce([np.mean(np.square((rows - center) / scale), axis=1) for center in centers])
 
 
-def support_envelope(features, folds, count):
+def peak_distance(rows, centers, scale):
+    return np.minimum.reduce([np.max(np.abs((rows - center) / scale), axis=1) for center in centers])
+
+
+def finite_sample_limit(distances):
+    sample_count = len(distances)
+    rank = min(sample_count, int(np.ceil((sample_count + 1) * ENVELOPE_QUANTILE)))
+    return float(np.partition(distances, rank - 1)[rank - 1])
+
+
+def support_envelope(features, folds, count, *, extend_support=False):
     """Calibrate distances to aggregate source prototypes on disjoint folds."""
     centers, scales, limits = [], [], []
+    extended_limits, peak_limits = [], []
     for group in folds:
-        distances = []
+        distances, peaks = [], []
         for i, held in enumerate(group):
             train = np.concatenate(group[:i] + group[i + 1:])
             prototypes, scale = envelope_centers(features[train], count)
             distances.extend(envelope_distance(features[held], prototypes, scale))
+            if extend_support:
+                peaks.extend(peak_distance(features[held], prototypes, scale))
         prototypes, scale = envelope_centers(features[np.concatenate(group)], count)
         centers.append(prototypes.tolist())
         scales.append(scale.tolist())
         limits.append(float(np.quantile(distances, ENVELOPE_QUANTILE)))
-    return {"centers": centers, "scales": scales, "limits": limits, "quantile": ENVELOPE_QUANTILE}
+        if extend_support:
+            extended_limits.append(finite_sample_limit(distances))
+            peak_limits.append(finite_sample_limit(peaks))
+    envelope = {"centers": centers, "scales": scales, "limits": limits, "quantile": ENVELOPE_QUANTILE}
+    if extend_support:
+        envelope.update(extended_limits=extended_limits, peak_limits=peak_limits)
+    return envelope
 
 
-def fit_head(x, y, classes, *, bidirectional=False, consensus=False, envelope_centroids=0):
+def fit_head(x, y, classes, *, bidirectional=False, consensus=False, envelope_centroids=0,
+             extend_support=False):
     ethanol, acetaldehyde = (classes.index(name) for name in ("Ethanol", "Acetaldehyde"))
     pair = np.isin(y, (ethanol, acetaldehyde))
     labels = (y[pair] == acetaldehyde).astype(int)
@@ -90,7 +112,10 @@ def fit_head(x, y, classes, *, bidirectional=False, consensus=False, envelope_ce
         panels = (np.repeat(np.arange(16) % 2 == i, 8) for i in (0, 1))
         head["confirmations"] = [fit_rule(features * mask, labels, folds, bidirectional=bidirectional) for mask in panels]
     if envelope_centroids:
-        head["support_envelope"] = support_envelope(features, folds, envelope_centroids)
+        head["support_envelope"] = support_envelope(features, folds, envelope_centroids,
+                                                    extend_support=extend_support)
+        if extend_support:
+            head["envelope_calibration"] = "finite_sample_order_statistic"
     head["source_support"] = counts.tolist()
     return head
 
@@ -114,6 +139,7 @@ class AcetaldehydeGainHead:
         self.rules = [load_rule(rule) for rule in (head, *head.get("confirmations", ()))]
         self.shared_projection = shared_projection and self._has_shared_scaling()
         self.envelope = None
+        self.extension = None
         if "support_envelope" in head:
             envelope = head["support_envelope"]
             center, scale, limit = (np.asarray(envelope[key], dtype=np.float64)
@@ -125,6 +151,15 @@ class AcetaldehydeGainHead:
                     or np.any(scale <= 0) or np.any(limit < 0)):
                 raise ValueError("Invalid source support envelope")
             self.envelope = center, scale, limit
+            if "extended_limits" in envelope or "peak_limits" in envelope:
+                extended = np.asarray(envelope.get("extended_limits"), dtype=np.float64)
+                peak = np.asarray(envelope.get("peak_limits"), dtype=np.float64)
+                if (extended.shape != (2,) or peak.shape != (2,) or not np.isfinite(extended).all()
+                        or not np.isfinite(peak).all() or np.any(extended < limit) or np.any(peak < 0)):
+                    raise ValueError("Invalid source support extension")
+                self.extension = extended, peak
+                self.other_classes = [i for i in range(len(self.meta["classes"]))
+                                      if i not in (self.ethanol, self.acetaldehyde)]
 
     def _has_shared_scaling(self):
         mean, scale, _ = self.rules[0][0]
@@ -146,7 +181,7 @@ class AcetaldehydeGainHead:
         features = gain_invariant_features(x[eligible])
         if self.shared_projection:
             mean, scale, _ = self.rules[0][0]
-            standardized = np.clip((features - mean) / scale, -10, 10)
+            standardized = standardize_features(features, mean, scale)
         can_forward = predicted[eligible] == self.ethanol
         can_reverse = predicted[eligible] == self.acetaldehyde
         for state, threshold, reverse_threshold in self.rules:
@@ -160,7 +195,21 @@ class AcetaldehydeGainHead:
             for allowed, target in ((can_forward, 1), (can_reverse, 0)):
                 chosen = np.flatnonzero(allowed)
                 if len(chosen):
-                    allowed[chosen] = envelope_distance(features[chosen], centers[target], scales[target]) <= limits[target]
+                    distance = envelope_distance(features[chosen], centers[target], scales[target])
+                    supported = distance <= limits[target]
+                    if self.extension is not None:
+                        extended, peak = self.extension
+                        near = np.flatnonzero(~supported & (distance <= extended[target]))
+                        if len(near):
+                            probabilities = result[eligible[chosen[near]]]
+                            pair = probabilities[:, self.ethanol] + probabilities[:, self.acetaldehyde]
+                            if self.other_classes:
+                                other = probabilities[:, self.other_classes].max(axis=1)
+                                near = near[pair >= 2 * other]
+                            supported[near] = peak_distance(
+                                features[chosen[near]], centers[target], scales[target]
+                            ) <= peak[target]
+                    allowed[chosen] = supported
         forward = eligible[can_forward]
         reverse = eligible[can_reverse]
         if len(forward) or len(reverse):
