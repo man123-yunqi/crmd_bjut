@@ -152,7 +152,7 @@ def sdk_options(config: dict[str, Any], parent_meta: dict, train: dict, classes:
         options["condition_finetune"] = {
             "name": "condition_finetune", "epochs": 60, "learning_rate": 0.001, "batch_size": 256,
             "extra_train_args": extra,
-            "mechanism": "按 settings 聚类做条件归一化，在当前父模型上续训 60 轮（学习率 0.0015），再用 250 循环上限压住高估尾部。",
+            "mechanism": "按 settings 聚类做条件归一化，在当前父模型上续训 60 轮（学习率 0.001），再用 250 循环上限压住高估尾部。",
             "risk": "续训可能改变长寿命/高 RUL 组的表现，必须与切换前真实父测量比较，检查 NASA、最大高估和分组门禁。",
         }
     return options
