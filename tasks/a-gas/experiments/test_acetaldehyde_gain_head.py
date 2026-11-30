@@ -99,6 +99,35 @@ class GainHeadTests(unittest.TestCase):
         self.assertEqual(finite_sample_limit(np.arange(15)), 14)
         self.assertEqual(finite_sample_limit(np.arange(30)), 27)
 
+    def test_apply_preserves_cached_core_probabilities(self):
+        core = FixedCore()
+        x = np.zeros((3, 128))
+        x[:, 0] = [1, -1, -1]
+        state = [np.zeros(128), np.ones(128), np.r_[0, 1, np.zeros(127)]]
+        model = AcetaldehydeGainHead(core, {"state": state, "threshold": .5, "reverse_threshold": -.5})
+        cached = core.predict(x)
+        cached.flags.writeable = False
+        np.testing.assert_array_equal(model.apply(x, cached), model.predict(x))
+        np.testing.assert_array_equal(cached.argmax(axis=1), [0, 1, 2])
+
+    def test_rival_is_used_only_for_extended_forward_corrections(self):
+        core = FixedCore()
+        core.predict = lambda x: np.eye(len(CLASSES))[[0, 0, 1, 2]][:len(x)]
+        x = np.eye(128)[:4]
+        centers = np.zeros((2, 2, 128))
+        centers[1, 0] = gain_invariant_features(x)[1]
+        envelope = {"centers": centers, "scales": np.ones((2, 128)), "limits": [0, 0],
+                    "extended_limits": [1, 1], "peak_limits": [4, 4]}
+        state = [np.zeros(128), np.ones(128), np.r_[0, 1, 1, -1, np.zeros(125)]]
+        coefficients = np.zeros((129, len(CLASSES)))
+        acetone = CLASSES.index("Acetone")
+        coefficients[0, acetone] = 1
+        model = AcetaldehydeGainHead(core, {
+            "state": state, "threshold": .5, "reverse_threshold": -.5, "support_envelope": envelope,
+            "rival_head": [np.zeros(128), np.ones(128), coefficients],
+        })
+        np.testing.assert_array_equal(model.predict(x).argmax(axis=1), [acetone, 1, 0, 2])
+
 
 if __name__ == "__main__":
     unittest.main()

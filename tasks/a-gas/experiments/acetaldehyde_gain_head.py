@@ -6,13 +6,14 @@ from pathlib import Path
 
 from controlled_resume import Model, checkpoint_digest, np
 from baselines.pair_head import standardize_features
-from baselines.within_sensor_head import _fit_linear, _score
+from baselines.within_sensor_head import _fit_linear, _score, within_sensor_features
 
 RULE = "task-a/acetaldehyde-gain/v2"
 FOLDS = 4
 MIN_PER_CLASS = 3 * FOLDS
 ENVELOPE_QUANTILE = 0.90
 ENVELOPE_SCALE_FLOOR = 0.10
+RIVAL_GASES = ("Acetone", "Ammonia")
 
 
 class InsufficientEvidence(ValueError):
@@ -96,8 +97,24 @@ def support_envelope(features, folds, count, *, extend_support=False):
     return envelope
 
 
+def fit_rival_head(x, y, classes):
+    """Fit independent multiclass evidence with equal total weight per gas."""
+    counts = np.bincount(y, minlength=len(classes))
+    if not set(RIVAL_GASES) <= set(classes) or counts.min() < MIN_PER_CLASS:
+        return None
+    features = within_sensor_features(x)
+    mean = features.mean(axis=0)
+    scale = np.maximum(features.std(axis=0), ENVELOPE_SCALE_FLOOR)
+    design = np.c_[np.ones(len(y)), standardize_features(features, mean, scale)]
+    weights = len(y) / (len(classes) * counts[y])
+    penalty = np.diag(np.r_[0, np.ones(features.shape[1])])
+    weighted = design.T * weights
+    coefficients = np.linalg.solve(weighted @ design + penalty, weighted @ np.eye(len(classes))[y])
+    return [mean.tolist(), scale.tolist(), coefficients.tolist()]
+
+
 def fit_head(x, y, classes, *, bidirectional=False, consensus=False, envelope_centroids=0,
-             extend_support=False):
+             extend_support=False, confirm_rivals=False):
     ethanol, acetaldehyde = (classes.index(name) for name in ("Ethanol", "Acetaldehyde"))
     pair = np.isin(y, (ethanol, acetaldehyde))
     labels = (y[pair] == acetaldehyde).astype(int)
@@ -116,6 +133,10 @@ def fit_head(x, y, classes, *, bidirectional=False, consensus=False, envelope_ce
                                                     extend_support=extend_support)
         if extend_support:
             head["envelope_calibration"] = "finite_sample_order_statistic"
+            if confirm_rivals:
+                rival = fit_rival_head(x, y, classes)
+                if rival is not None:
+                    head["rival_head"] = rival
     head["source_support"] = counts.tolist()
     return head
 
@@ -140,6 +161,7 @@ class AcetaldehydeGainHead:
         self.shared_projection = shared_projection and self._has_shared_scaling()
         self.envelope = None
         self.extension = None
+        self.rival = None
         if "support_envelope" in head:
             envelope = head["support_envelope"]
             center, scale, limit = (np.asarray(envelope[key], dtype=np.float64)
@@ -160,6 +182,15 @@ class AcetaldehydeGainHead:
                 self.extension = extended, peak
                 self.other_classes = [i for i in range(len(self.meta["classes"]))
                                       if i not in (self.ethanol, self.acetaldehyde)]
+        if "rival_head" in head:
+            classes = self.meta["classes"]
+            state = tuple(np.asarray(value, dtype=np.float64) for value in head["rival_head"])
+            if (self.extension is None or not set(RIVAL_GASES) <= set(classes)
+                    or tuple(item.shape for item in state) != ((128,), (128,), (129, len(classes)))
+                    or not all(np.isfinite(item).all() for item in state) or np.any(state[1] <= 0)):
+                raise ValueError("Invalid rival head parameters")
+            self.rival = state
+            self.rival_indices = [classes.index(name) for name in RIVAL_GASES]
 
     def _has_shared_scaling(self):
         mean, scale, _ = self.rules[0][0]
@@ -170,7 +201,10 @@ class AcetaldehydeGainHead:
         return True
 
     def predict(self, x):
-        result = self.core.predict(x)
+        return self.apply(x, self.core.predict(x))
+
+    def apply(self, x, result):
+        """Apply a correction to probabilities from this head's fixed core."""
         predicted = result.argmax(axis=1)
         eligible_mask = predicted == self.ethanol
         if self.rules[0][2] is not None:
@@ -184,6 +218,7 @@ class AcetaldehydeGainHead:
             standardized = standardize_features(features, mean, scale)
         can_forward = predicted[eligible] == self.ethanol
         can_reverse = predicted[eligible] == self.acetaldehyde
+        rival_rows = None
         for state, threshold, reverse_threshold in self.rules:
             coefficients = state[2]
             score = (coefficients[0] + standardized @ coefficients[1:]
@@ -209,6 +244,8 @@ class AcetaldehydeGainHead:
                             supported[near] = peak_distance(
                                 features[chosen[near]], centers[target], scales[target]
                             ) <= peak[target]
+                            if self.rival is not None and target == 1:
+                                rival_rows = eligible[chosen[near[supported[near]]]]
                     allowed[chosen] = supported
         forward = eligible[can_forward]
         reverse = eligible[can_reverse]
@@ -219,6 +256,14 @@ class AcetaldehydeGainHead:
             result[forward, self.acetaldehyde] = 1
             result[reverse] = 0
             result[reverse, self.ethanol] = 1
+            if rival_rows is not None and len(rival_rows):
+                mean, scale, coefficients = self.rival
+                projected = standardize_features(within_sensor_features(x[rival_rows]), mean, scale)
+                labels = (coefficients[0] + projected @ coefficients[1:]).argmax(axis=1)
+                accept = np.isin(labels, self.rival_indices)
+                rows = rival_rows[accept]
+                result[rows] = 0
+                result[rows, labels[accept]] = 1
         return result
 
 
@@ -226,7 +271,7 @@ def save_head(path, core_path, head):
     model = {"rule": RULE, "core": str(core_path.resolve()),
              "core_sha256": checkpoint_digest(core_path), "head": head}
     with path.open("x", encoding="utf-8") as stream:
-        json.dump(model, stream, sort_keys=True, indent=2, allow_nan=False)
+        stream.write(json.dumps(model, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n")
 
 
 def load_head(path, *, shared_projection=True):
