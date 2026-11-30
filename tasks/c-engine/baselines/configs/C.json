@@ -4,7 +4,7 @@
   "classes": [],
   "hidden": 32,
   "seed": 42,
-  "learning_rate": 0.0015,
-  "batch_size": 512,
+  "learning_rate": 0.001,
+  "batch_size": 256,
   "epochs": 60
 }

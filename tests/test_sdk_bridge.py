@@ -209,9 +209,9 @@ class BridgeTests(unittest.TestCase):
                         after_metrics={"rmse": 90.0, "nasa_score": 900.0, "max_overestimate": 9.0})
         self.assertEqual(self.rnd.final["selected_artifact_id"], "candidate")
         self.assertTrue(self.rnd.decision["condition_risk_gate"]["accepted"])
-        self.assertEqual(self.training_call["batch_size"], 512)
+        self.assertEqual(self.training_call["batch_size"], 256)
         self.assertEqual(self.training_call["epochs"], 60)
-        self.assertEqual(self.training_call["learning_rate"], 0.0015)
+        self.assertEqual(self.training_call["learning_rate"], 0.001)
         self.assertIn("--predict-cap", self.training_call["config"]["extra_train_args"])
 
     def test_conditioned_parent_cannot_bypass_risk_with_ordinary_retrain(self):
@@ -492,8 +492,8 @@ class BridgeTests(unittest.TestCase):
         parent_meta = {"condition_normalization": {"method": "kmeans6"}}
         self.rnd.round_index = 2
         self.run_bridge(saved=saved, before_metrics=before, after_metrics=after, parent_meta=parent_meta)
-        self.assertEqual(self.training_call["batch_size"], 512)
-        self.assertEqual(self.rnd.decision["experiment_signature"]["action"]["batch_size"], 512)
+        self.assertEqual(self.training_call["batch_size"], 256)
+        self.assertEqual(self.rnd.decision["experiment_signature"]["action"]["batch_size"], 256)
         self.assertEqual(self.rnd.decision["decision"], "reject")
         self.assertEqual(self.rnd.model_inputs[0]["rejected_training_actions"], {})
         saved = self.rnd.saved
