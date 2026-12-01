@@ -1,0 +1,608 @@
+{
+  "base_commit": "845520f",
+  "purpose": "local_offline_mock_host_not_platform",
+  "tests": {
+    "holdout": 2,
+    "main": 118,
+    "task": 11,
+    "baseline": 9
+  },
+  "mock_model_calls": 20,
+  "real_model_calls": 0,
+  "rounds": [
+    {
+      "decision": "accept",
+      "selected": "offline-candidate-1-0",
+      "parent_sha": "sha256:fd1e08b2aad08b2e9754f9b2dfdc029481c0da7ecdedca0abb0ec6fcc818c757",
+      "action": {
+        "name": "retrain",
+        "epochs": 3,
+        "learning_rate": 0.003
+      }
+    },
+    {
+      "decision": "accept",
+      "selected": "offline-candidate-2-1",
+      "parent_sha": "sha256:1ee5cd58e286fce2d67e5d757c6b8d25f3cd0d21fc8fba95ba5dec5ab40263b8",
+      "action": {
+        "name": "fit_ethylene_head",
+        "epochs": 0,
+        "learning_rate": 0.001,
+        "extra_train_args": [
+          "--ethylene-head",
+          "--head-only"
+        ],
+        "mechanism": "仅从当前训练数据拟合乙醇/乙烯校正头，保留 MLP 与 Adam 状态；需训练侧证据充分。",
+        "risk": "不保证新批次有效；不是 MLP epoch 增长，也不改善 Toluene 的低支持问题。"
+      }
+    },
+    {
+      "decision": "reject",
+      "selected": "offline-candidate-2-1",
+      "parent_sha": "sha256:636defedd876ecac58c2e6881b4e29a2b2cebfa2587404904860dce5c4aab5a1",
+      "action": {
+        "name": "retrain",
+        "epochs": 3,
+        "learning_rate": 0.003
+      }
+    },
+    {
+      "decision": "keep",
+      "selected": "offline-candidate-2-1",
+      "parent_sha": "sha256:636defedd876ecac58c2e6881b4e29a2b2cebfa2587404904860dce5c4aab5a1",
+      "action": {
+        "name": "keep"
+      }
+    },
+    {
+      "decision": "keep",
+      "selected": "offline-candidate-2-1",
+      "parent_sha": "sha256:636defedd876ecac58c2e6881b4e29a2b2cebfa2587404904860dce5c4aab5a1",
+      "action": {
+        "name": "keep"
+      }
+    },
+    {
+      "decision": "keep",
+      "selected": "offline-candidate-2-1",
+      "parent_sha": "sha256:636defedd876ecac58c2e6881b4e29a2b2cebfa2587404904860dce5c4aab5a1",
+      "action": {
+        "name": "keep"
+      }
+    },
+    {
+      "decision": "keep",
+      "selected": "offline-candidate-2-1",
+      "parent_sha": "sha256:636defedd876ecac58c2e6881b4e29a2b2cebfa2587404904860dce5c4aab5a1",
+      "action": {
+        "name": "keep"
+      }
+    },
+    {
+      "decision": "keep",
+      "selected": "offline-candidate-2-1",
+      "parent_sha": "sha256:636defedd876ecac58c2e6881b4e29a2b2cebfa2587404904860dce5c4aab5a1",
+      "action": {
+        "name": "keep"
+      }
+    },
+    {
+      "decision": "keep",
+      "selected": "offline-candidate-2-1",
+      "parent_sha": "sha256:636defedd876ecac58c2e6881b4e29a2b2cebfa2587404904860dce5c4aab5a1",
+      "action": {
+        "name": "keep"
+      }
+    },
+    {
+      "decision": "keep",
+      "selected": "offline-candidate-2-1",
+      "parent_sha": "sha256:636defedd876ecac58c2e6881b4e29a2b2cebfa2587404904860dce5c4aab5a1",
+      "action": {
+        "name": "keep"
+      }
+    }
+  ],
+  "candidates": [
+    {
+      "id": "offline-candidate-1-0",
+      "parent": "offline-baseline",
+      "metrics": {
+        "accuracy": 0.9718649517684887,
+        "macro_f1": 0.9188396190477226
+      },
+      "groups": {
+        "class:Ethanol": {
+          "support": 164,
+          "macro_f1": 0.9208211143695014,
+          "recall": 0.9573170731707317,
+          "confusion": {
+            "Ethanol": 157,
+            "Ethylene": 5,
+            "Ammonia": 1,
+            "Acetaldehyde": 1,
+            "Acetone": 0,
+            "Toluene": 0
+          }
+        },
+        "class:Ethylene": {
+          "support": 334,
+          "macro_f1": 0.9569230769230769,
+          "recall": 0.9311377245508982,
+          "confusion": {
+            "Ethanol": 20,
+            "Ethylene": 311,
+            "Ammonia": 0,
+            "Acetaldehyde": 3,
+            "Acetone": 0,
+            "Toluene": 0
+          }
+        },
+        "class:Ammonia": {
+          "support": 100,
+          "macro_f1": 0.9950248756218906,
+          "recall": 1.0,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 100,
+            "Acetaldehyde": 0,
+            "Acetone": 0,
+            "Toluene": 0
+          }
+        },
+        "class:Acetaldehyde": {
+          "support": 109,
+          "macro_f1": 0.9773755656108597,
+          "recall": 0.9908256880733946,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 0,
+            "Acetaldehyde": 108,
+            "Acetone": 0,
+            "Toluene": 1
+          }
+        },
+        "class:Acetone": {
+          "support": 532,
+          "macro_f1": 0.9962264150943396,
+          "recall": 0.9924812030075187,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 0,
+            "Acetaldehyde": 0,
+            "Acetone": 528,
+            "Toluene": 4
+          }
+        },
+        "class:Toluene": {
+          "support": 5,
+          "macro_f1": 0.6666666666666666,
+          "recall": 1.0,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 0,
+            "Acetaldehyde": 0,
+            "Acetone": 0,
+            "Toluene": 5
+          }
+        }
+      }
+    },
+    {
+      "id": "offline-candidate-2-1",
+      "parent": "offline-candidate-1-0",
+      "metrics": {
+        "accuracy": 0.977491961414791,
+        "macro_f1": 0.923908302192194
+      },
+      "groups": {
+        "class:Ethanol": {
+          "support": 164,
+          "macro_f1": 0.9401197604790419,
+          "recall": 0.9573170731707317,
+          "confusion": {
+            "Ethanol": 157,
+            "Ethylene": 5,
+            "Ammonia": 1,
+            "Acetaldehyde": 1,
+            "Acetone": 0,
+            "Toluene": 0
+          }
+        },
+        "class:Ethylene": {
+          "support": 334,
+          "macro_f1": 0.9680365296803652,
+          "recall": 0.9520958083832335,
+          "confusion": {
+            "Ethanol": 13,
+            "Ethylene": 318,
+            "Ammonia": 0,
+            "Acetaldehyde": 3,
+            "Acetone": 0,
+            "Toluene": 0
+          }
+        },
+        "class:Ammonia": {
+          "support": 100,
+          "macro_f1": 0.9950248756218906,
+          "recall": 1.0,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 100,
+            "Acetaldehyde": 0,
+            "Acetone": 0,
+            "Toluene": 0
+          }
+        },
+        "class:Acetaldehyde": {
+          "support": 109,
+          "macro_f1": 0.9773755656108597,
+          "recall": 0.9908256880733946,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 0,
+            "Acetaldehyde": 108,
+            "Acetone": 0,
+            "Toluene": 1
+          }
+        },
+        "class:Acetone": {
+          "support": 532,
+          "macro_f1": 0.9962264150943396,
+          "recall": 0.9924812030075187,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 0,
+            "Acetaldehyde": 0,
+            "Acetone": 528,
+            "Toluene": 4
+          }
+        },
+        "class:Toluene": {
+          "support": 5,
+          "macro_f1": 0.6666666666666666,
+          "recall": 1.0,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 0,
+            "Acetaldehyde": 0,
+            "Acetone": 0,
+            "Toluene": 5
+          }
+        }
+      }
+    },
+    {
+      "id": "offline-candidate-3-2",
+      "parent": "offline-candidate-2-1",
+      "metrics": {
+        "accuracy": 0.9766881028938906,
+        "macro_f1": 0.9237624116429352
+      },
+      "groups": {
+        "class:Ethanol": {
+          "support": 164,
+          "macro_f1": 0.9373134328358209,
+          "recall": 0.9573170731707317,
+          "confusion": {
+            "Ethanol": 157,
+            "Ethylene": 6,
+            "Ammonia": 0,
+            "Acetaldehyde": 1,
+            "Acetone": 0,
+            "Toluene": 0
+          }
+        },
+        "class:Ethylene": {
+          "support": 334,
+          "macro_f1": 0.9649923896499238,
+          "recall": 0.9491017964071856,
+          "confusion": {
+            "Ethanol": 14,
+            "Ethylene": 317,
+            "Ammonia": 0,
+            "Acetaldehyde": 3,
+            "Acetone": 0,
+            "Toluene": 0
+          }
+        },
+        "class:Ammonia": {
+          "support": 100,
+          "macro_f1": 1.0,
+          "recall": 1.0,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 100,
+            "Acetaldehyde": 0,
+            "Acetone": 0,
+            "Toluene": 0
+          }
+        },
+        "class:Acetaldehyde": {
+          "support": 109,
+          "macro_f1": 0.9773755656108597,
+          "recall": 0.9908256880733946,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 0,
+            "Acetaldehyde": 108,
+            "Acetone": 0,
+            "Toluene": 1
+          }
+        },
+        "class:Acetone": {
+          "support": 532,
+          "macro_f1": 0.9962264150943396,
+          "recall": 0.9924812030075187,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 0,
+            "Acetaldehyde": 0,
+            "Acetone": 528,
+            "Toluene": 4
+          }
+        },
+        "class:Toluene": {
+          "support": 5,
+          "macro_f1": 0.6666666666666666,
+          "recall": 1.0,
+          "confusion": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 0,
+            "Acetaldehyde": 0,
+            "Acetone": 0,
+            "Toluene": 5
+          }
+        }
+      }
+    }
+  ],
+  "source_diagnostic": {
+    "purpose": "offline_incremental_head_diagnostic",
+    "official_scoring_ready": false,
+    "limitation": "Parent may have seen all batch1; only new head fitting excludes held-out rows.",
+    "train_sha256": "sha256:c724014feb2c968d144e167f4997d2ad2125df3825abf4306c9c87c8f08de6c0",
+    "parent_sha256": "sha256:636defedd876ecac58c2e6881b4e29a2b2cebfa2587404904860dce5c4aab5a1",
+    "fit_rows": 356,
+    "held_rows": 89,
+    "before": {
+      "macro_f1": 0.3333333333333333,
+      "accuracy": 1.0,
+      "f1": {
+        "Ethanol": 0.0,
+        "Ethylene": 0.0,
+        "Ammonia": 0.0,
+        "Acetaldehyde": 0.0,
+        "Acetone": 1.0,
+        "Toluene": 1.0
+      },
+      "support": {
+        "Ethanol": 0,
+        "Ethylene": 0,
+        "Ammonia": 0,
+        "Acetaldehyde": 0,
+        "Acetone": 15,
+        "Toluene": 74
+      },
+      "confusion_matrix": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          15,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          74
+        ]
+      ]
+    },
+    "candidates": [
+      {
+        "action": "ethylene_head",
+        "eligible": false,
+        "after": {
+          "macro_f1": 0.3333333333333333,
+          "accuracy": 1.0,
+          "f1": {
+            "Ethanol": 0.0,
+            "Ethylene": 0.0,
+            "Ammonia": 0.0,
+            "Acetaldehyde": 0.0,
+            "Acetone": 1.0,
+            "Toluene": 1.0
+          },
+          "support": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 0,
+            "Acetaldehyde": 0,
+            "Acetone": 15,
+            "Toluene": 74
+          },
+          "confusion_matrix": [
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              15,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              74
+            ]
+          ]
+        },
+        "source_non_degradation": true,
+        "target_support_sufficient": false,
+        "reason": "insufficient Ethanol/Ethylene held-out support; no acceptance evidence"
+      },
+      {
+        "action": "within_sensor_head",
+        "eligible": false,
+        "after": {
+          "macro_f1": 0.3333333333333333,
+          "accuracy": 1.0,
+          "f1": {
+            "Ethanol": 0.0,
+            "Ethylene": 0.0,
+            "Ammonia": 0.0,
+            "Acetaldehyde": 0.0,
+            "Acetone": 1.0,
+            "Toluene": 1.0
+          },
+          "support": {
+            "Ethanol": 0,
+            "Ethylene": 0,
+            "Ammonia": 0,
+            "Acetaldehyde": 0,
+            "Acetone": 15,
+            "Toluene": 74
+          },
+          "confusion_matrix": [
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              15,
+              0
+            ],
+            [
+              0,
+              0,
+              0,
+              0,
+              0,
+              74
+            ]
+          ]
+        },
+        "source_non_degradation": true,
+        "target_support_sufficient": false,
+        "reason": "insufficient Ethanol/Ethylene held-out support; no acceptance evidence"
+      }
+    ],
+    "parent_unchanged": true
+  }
+}

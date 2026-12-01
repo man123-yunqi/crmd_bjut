@@ -463,6 +463,21 @@ class BridgeTests(unittest.TestCase):
                 "validation_sha256": state.checkpoint_sha256(self.rnd.data.validation_path),
                 "action": base}
 
+    def test_a_two_head_rejections_keep_even_after_validation_changes(self):
+        self.configure_a_head()
+        signature = self._signature(name="fit_ethylene_head")
+        signature["validation_sha256"] = "old-validation"
+        rows = [{"round_index": i, "decision": "reject", "error": None,
+                 "action": {"name": "fit_ethylene_head"},
+                 "experiment_signature": signature, "local_safety_gate": {"metric_ok": False}}
+                for i in (1, 2)]
+        self.run_bridge(before_metrics={"macro_f1": 0.92},
+                        saved={"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "A", "decisions": rows})
+        self.assertFalse(hasattr(self, "training_call"))
+        self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
+        self.assertTrue(any(x["step"] == "a_head_stop_loss"
+                            for x in self.rnd.final["configuration"]["local_fallbacks"]))
+
     def test_identical_failed_experiment_is_not_retrained(self):
         saved = {"schema": sdk_runner.STATE_SCHEMA, "dataset_key": "A",
                  "decisions": [{"round_index": 1, "decision": "reject", "error": None,

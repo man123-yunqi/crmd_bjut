@@ -23,6 +23,24 @@ PREDICT_ARGV = ["python3", "/app/harness.py", "predict"]
 STATE_SCHEMA = "aiplus.sdk.state.v1"
 
 
+def _gas_head_stop(decisions, train_sha256):
+    """Two consecutive measured low-gain head rejections on this training batch."""
+    heads = {"fit_ethylene_head", "fit_within_sensor_head"}
+    count = 0
+    for item in reversed(decisions):
+        signature = item.get("experiment_signature") or {}
+        gate = item.get("local_safety_gate") or {}
+        if (item.get("decision") != "reject" or item.get("error")
+                or (item.get("action") or {}).get("name") not in heads
+                or signature.get("train_sha256") != train_sha256
+                or gate.get("metric_ok") is not False):
+            break
+        count += 1
+        if count >= 2:
+            return True
+    return False
+
+
 class UploadBudgetExceeded(ValueError):
     """本地可选上传超限；与宿主合同/RPC 错误分开处理。"""
 
@@ -343,6 +361,7 @@ def train(rnd):
         options, config, before, dataset, profile.get("classes", []), rnd.parent.checkpoint_sha256, data_hashes,
     )
     recent_decisions = saved.get("decisions", [])[-10:]
+    head_stop = rnd.dataset_key == "A" and _gas_head_stop(recent_decisions, data_hashes["train_sha256"])
     rejected_actions = {}
     for item in recent_decisions:
         if item.get("decision") == "reject" and not item.get("error"):
@@ -392,6 +411,9 @@ def train(rnd):
             action = options["fit_ethylene_head"]
     # 同一父模型、同一训练/验证数据、同一动作的行为是确定的；已完成测量并被拒绝的实验
     # 原样重跑只会得到同一结果，跳过执行，但仍保留证据供模型决策。
+    if head_stop and action["name"] in {"fit_ethylene_head", "fit_within_sensor_head"}:
+        action = actions.build(config, "keep")
+        fallbacks.append({"step": "a_head_stop_loss", "reason": "同一训练批次连续两次校正头增益不足，保留父模型"})
     experiment_signature = signatures.get(action["name"])
     repeat_of_round = None
     if action["name"] in rejected_actions:
