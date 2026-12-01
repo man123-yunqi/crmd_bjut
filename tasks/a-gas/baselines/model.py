@@ -8,13 +8,13 @@ from pathlib import Path
 import zipfile
 
 try:
-    from .pair_head import apply_pair_head, validate_pair_head
+    from .pair_head import apply_pair_head, relative_features, validate_pair_head
     from .ethylene_head import apply_ethylene_head, validate_ethylene_head
     from .within_sensor_head import apply_within_sensor_head, validate_within_sensor_head
     from .panel_head import apply_panel_head, validate_panel_head
     from .log_mlp_head import apply_log_mlp_head, validate_log_mlp_head
 except ImportError:
-    from pair_head import apply_pair_head, validate_pair_head
+    from pair_head import apply_pair_head, relative_features, validate_pair_head
     from ethylene_head import apply_ethylene_head, validate_ethylene_head
     from within_sensor_head import apply_within_sensor_head, validate_within_sensor_head
     from panel_head import apply_panel_head, validate_panel_head
@@ -125,7 +125,9 @@ class Model:
     def normalized(self, x):
         if x.ndim != 2 or x.shape[1] != len(self.meta["paths"]) or not np.all(np.isfinite(x)):
             raise ValueError("invalid feature matrix")
-        return np.clip((x - self.mean) / self.scale, -10, 10)
+        normalized = x - self.mean
+        np.divide(normalized, self.scale, out=normalized)
+        return np.clip(normalized, -10, 10, out=normalized)
 
     def forward(self, x):
         hidden = np.tanh(x @ self.params["w1"] + self.params["b1"])
@@ -205,12 +207,13 @@ class Model:
         _, logits = self.forward(self.normalized(x))
         if self.meta["task"] == "classification":
             logits -= logits.max(axis=1, keepdims=True)
-            result = np.exp(logits)
+            result = np.exp(logits, out=logits)
             result /= result.sum(axis=1, keepdims=True)
+            relative = relative_features(x) if "pair_head" in self.meta and "ethylene_head" in self.meta else None
             if "pair_head" in self.meta:
-                result = apply_pair_head(self.meta["pair_head"], self.meta["classes"], x, result)
+                result = apply_pair_head(self.meta["pair_head"], self.meta["classes"], x, result, features=relative)
             if "ethylene_head" in self.meta:
-                result = apply_ethylene_head(self.meta["ethylene_head"], self.meta["classes"], x, result)
+                result = apply_ethylene_head(self.meta["ethylene_head"], self.meta["classes"], x, result, features=relative)
             if "within_sensor_head" in self.meta:
                 result = apply_within_sensor_head(self.meta["within_sensor_head"], self.meta["classes"], x, result)
             if "log_mlp_head" in self.meta:

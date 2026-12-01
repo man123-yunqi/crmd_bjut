@@ -57,7 +57,8 @@ def metrics(model, data):
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
               sampling=None, input_noise=None, pair_head=False, ethylene_head=False,
-              within_sensor_head=False, head_only=False, panel_head=False, log_mlp_head=False):
+              within_sensor_head=False, head_only=False, panel_head=False, log_mlp_head=False,
+              final_validation_only=False):
     output = Path(output)
     if output.exists() or output.is_symlink():
         raise ValueError("output must be a new directory; previous rounds are never overwritten")
@@ -186,10 +187,20 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         model.validate()
         log_action = "fitted_from_current_train"
     records = []
-    for _ in range(count):
-        loss = model.fit(train["x"], train["y"], 1)[0]
-        records.append({"epoch": model.meta["epochs"], "step": model.meta["steps"], "loss": loss,
-                        "validation": metrics(model, validation)})
+    if final_validation_only and count:
+        # fit() keeps the same epoch-indexed shuffle and Adam steps when called once.
+        losses = model.fit(train["x"], train["y"], count)
+        steps_per_epoch = (model.meta["steps"] - initial_steps) // count
+        for index, loss in enumerate(losses, 1):
+            records.append({"epoch": initial_epochs + index,
+                            "step": initial_steps + index * steps_per_epoch,
+                            "loss": loss, "validation": None})
+        records[-1]["validation"] = metrics(model, validation)
+    else:
+        for _ in range(count):
+            loss = model.fit(train["x"], train["y"], 1)[0]
+            records.append({"epoch": model.meta["epochs"], "step": model.meta["steps"], "loss": loss,
+                            "validation": metrics(model, validation)})
     duration = time.monotonic() - started
     validation_after = records[-1]["validation"] if records else metrics(model, validation)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -214,6 +225,7 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
                       "feature_clip": [-10.0, 10.0], "normalization": "initial_training_mean_std",
                       "learning_rate": model.meta["learning_rate"], "batch_size": model.meta["batch_size"],
                       "requested_epochs": count, "head_only": head_only, "classes": model.meta["classes"],
+                      "validation_schedule": "final_only" if final_validation_only else "every_epoch",
                       "sampling": model.meta.get("sampling", "uniform"),
                       "input_noise": model.meta.get("input_noise", 0.0),
                       "pair_head": {"enabled": "pair_head" in model.meta,
@@ -279,6 +291,8 @@ def main():
     parser.add_argument("--head-only", action="store_true", help="fit one requested head without updating MLP/Adam")
     parser.add_argument("--panel-head", action="store_true", help="fit four panels for selective ethanol/ethylene correction")
     parser.add_argument("--log-mlp-head", action="store_true", help="fit a source-only signed-log MLP correction head")
+    parser.add_argument("--final-validation-only", action="store_true",
+                        help="keep epoch losses and run full validation only before and after fixed training")
     parser.add_argument("--label-provenance", help="Required for B: JSON with status and method; declared approval is not verified here")
     args = parser.parse_args()
     if args.epochs is not None and not 0 <= args.epochs <= 10000:
@@ -288,7 +302,8 @@ def main():
         stage_id=args.stage_id, label_provenance=args.label_provenance, sampling=args.sampling,
         input_noise=args.input_noise, pair_head=args.pair_head, ethylene_head=args.ethylene_head,
         within_sensor_head=args.within_sensor_head,
-        head_only=args.head_only, panel_head=args.panel_head, log_mlp_head=args.log_mlp_head)
+        head_only=args.head_only, panel_head=args.panel_head, log_mlp_head=args.log_mlp_head,
+        final_validation_only=args.final_validation_only)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 

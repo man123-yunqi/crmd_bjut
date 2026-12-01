@@ -1,0 +1,526 @@
+{
+  "status": "starter_proxy_without_v12_stage_snapshots",
+  "classes": [
+    "Ethanol",
+    "Ethylene",
+    "Ammonia",
+    "Acetaldehyde",
+    "Acetone",
+    "Toluene"
+  ],
+  "seed": 42,
+  "source_sha256": "sha256:c724014feb2c968d144e167f4997d2ad2125df3825abf4306c9c87c8f08de6c0",
+  "public_sha256": "sha256:6be1370388bf67d017f7426a51e149a65baf9bc1186f5f41f6731ce5006ffbee",
+  "parent_sha256": "sha256:d9a0d449ddc1fb469dfe48b40f80500626717f1688c7fb9fcbc7cdbccc3468a1",
+  "drift_start_stages": [
+    "proxy-2",
+    "proxy-3",
+    "proxy-4"
+  ],
+  "three_replays_equivalent_excluding_timing": true,
+  "tests_passed": 35,
+  "tracks": {
+    "static": {
+      "stage_f1": {
+        "proxy-1": 0.7359656630366813,
+        "proxy-2": 0.618061128652845,
+        "proxy-3": 0.6832522217697273,
+        "proxy-4": 0.7542437128821718
+      },
+      "stage_gains": {
+        "proxy-1": 0.0,
+        "proxy-2": 0.0,
+        "proxy-3": 0.0,
+        "proxy-4": 0.0
+      },
+      "mean_gain": 0.0,
+      "minimum_gain": 0.0,
+      "a_drift_contribution": 0,
+      "worst_public_f1": 0.618061128652845,
+      "recovery": {
+        "events": {
+          "proxy-2": {
+            "threshold": 0.6623690967330131,
+            "stages_until_recovery": null,
+            "points": 0.0
+          },
+          "proxy-3": {
+            "threshold": 0.5562550157875605,
+            "stages_until_recovery": 1,
+            "points": 5.0
+          },
+          "proxy-4": {
+            "threshold": 0.6149269995927545,
+            "stages_until_recovery": 1,
+            "points": 5.0
+          }
+        },
+        "points": 3.3333333333333335
+      },
+      "validation_history_stability": {
+        "batches": {
+          "proxy-1": {
+            "retention": 1.0,
+            "points": 5
+          },
+          "proxy-2": {
+            "retention": 1.0,
+            "points": 5
+          },
+          "proxy-3": {
+            "retention": 1.0,
+            "points": 5
+          }
+        },
+        "points": 5
+      },
+      "final_sha256": "sha256:d9a0d449ddc1fb469dfe48b40f80500626717f1688c7fb9fcbc7cdbccc3468a1",
+      "independent_holdout_f1": {
+        "source_tail": 0.9507674238277687,
+        "source_tail_gain_1": 0.9266388791572719,
+        "source_tail_gain_2": 0.7224672630679305,
+        "source_tail_gain_3": 0.7412254455832287
+      },
+      "cpu_seconds": [
+        0.028335206000000057,
+        0.029764533000000037,
+        0.033524519000000086
+      ]
+    },
+    "gain_pair_both": {
+      "stage_f1": {
+        "proxy-1": 0.7359656630366813,
+        "proxy-2": 0.7889692090528465,
+        "proxy-3": 0.8971324507493482,
+        "proxy-4": 0.9159914436401041
+      },
+      "stage_gains": {
+        "proxy-1": 0.0,
+        "proxy-2": 0.44747495796168474,
+        "proxy-3": 0.6752382926712495,
+        "proxy-4": 0.6581631446945734
+      },
+      "mean_gain": 0.4452190988318769,
+      "minimum_gain": 0.0,
+      "a_drift_contribution": 2.2260954941593845,
+      "worst_public_f1": 0.7359656630366813,
+      "recovery": {
+        "events": {
+          "proxy-2": {
+            "threshold": 0.6623690967330131,
+            "stages_until_recovery": 1,
+            "points": 5.0
+          },
+          "proxy-3": {
+            "threshold": 0.7100722881475618,
+            "stages_until_recovery": 1,
+            "points": 5.0
+          },
+          "proxy-4": {
+            "threshold": 0.8074192056744134,
+            "stages_until_recovery": 1,
+            "points": 5.0
+          }
+        },
+        "points": 5.0
+      },
+      "validation_history_stability": {
+        "batches": {
+          "proxy-1": {
+            "retention": 1.2289662292653,
+            "points": 5
+          },
+          "proxy-2": {
+            "retention": 1.0,
+            "points": 5
+          },
+          "proxy-3": {
+            "retention": 1.0,
+            "points": 5
+          }
+        },
+        "points": 5
+      },
+      "final_sha256": "sha256:c4e07808dd7e0397d9951fff6a2b9fd225b959245c0fb85a1ec7937158e8e798",
+      "holdout_failures_vs_static": {
+        "source_tail": [],
+        "source_tail_gain_1": [
+          "accuracy",
+          "macro_f1",
+          "class:Ethanol.macro_f1",
+          "class:Ethanol.recall",
+          "class:Acetaldehyde.macro_f1"
+        ],
+        "source_tail_gain_2": [],
+        "source_tail_gain_3": []
+      },
+      "rounds": [
+        {
+          "round": 2,
+          "stage": "proxy-2",
+          "parent_sha256": "sha256:d9a0d449ddc1fb469dfe48b40f80500626717f1688c7fb9fcbc7cdbccc3468a1",
+          "validation_sha256": "sha256:947ab57748127b45d8f3ad04861f47fb5b3ef8dcda072b5fcb94c4b0812e9abf",
+          "train_sha256": "sha256:2458ef61a38fb2c7b89950fba34e1d7939e6ae59374c9ceaf49d9e569e88f55f",
+          "decision": "adopt",
+          "candidate_sha256": "sha256:c4e07808dd7e0397d9951fff6a2b9fd225b959245c0fb85a1ec7937158e8e798",
+          "nonregression_failures": [],
+          "before": {
+            "metrics": {
+              "accuracy": 0.8472668810289389,
+              "macro_f1": 0.618061128652845
+            },
+            "groups": {
+              "class:Ethanol": {
+                "support": 164,
+                "recall": 0.9146341463414634,
+                "macro_f1": 0.6237006237006237
+              },
+              "class:Acetaldehyde": {
+                "support": 109,
+                "recall": 0.0,
+                "macro_f1": 0.0
+              },
+              "class:Toluene": {
+                "support": 5,
+                "recall": 0.2,
+                "macro_f1": 0.2857142857142857
+              }
+            }
+          },
+          "candidate": {
+            "metrics": {
+              "accuracy": 0.9228295819935691,
+              "macro_f1": 0.7889692090528465
+            },
+            "groups": {
+              "class:Ethanol": {
+                "support": 164,
+                "recall": 0.9451219512195121,
+                "macro_f1": 0.7808564231738035
+              },
+              "class:Acetaldehyde": {
+                "support": 109,
+                "recall": 0.8165137614678899,
+                "macro_f1": 0.8682926829268293
+              },
+              "class:Toluene": {
+                "support": 5,
+                "recall": 0.2,
+                "macro_f1": 0.2857142857142857
+              }
+            }
+          }
+        }
+      ],
+      "independent_holdout_f1": {
+        "source_tail": 0.9507674238277687,
+        "source_tail_gain_1": 0.898547818171474,
+        "source_tail_gain_2": 0.9519436690149248,
+        "source_tail_gain_3": 0.7412254455832287
+      },
+      "cpu_seconds": [
+        0.06955094800000006,
+        0.07523182399999984,
+        0.07507349200000002
+      ]
+    },
+    "gain_pair_consensus": {
+      "stage_f1": {
+        "proxy-1": 0.7359656630366813,
+        "proxy-2": 0.7151890566083209,
+        "proxy-3": 0.8357636590612563,
+        "proxy-4": 0.8433697912465833
+      },
+      "stage_gains": {
+        "proxy-1": 0.0,
+        "proxy-2": 0.25430228563249213,
+        "proxy-3": 0.4814917349811829,
+        "proxy-4": 0.3626604202466643
+      },
+      "mean_gain": 0.27461361021508485,
+      "minimum_gain": 0.0,
+      "a_drift_contribution": 1.3730680510754243,
+      "worst_public_f1": 0.7151890566083209,
+      "recovery": {
+        "events": {
+          "proxy-2": {
+            "threshold": 0.6623690967330131,
+            "stages_until_recovery": 1,
+            "points": 5.0
+          },
+          "proxy-3": {
+            "threshold": 0.6436701509474888,
+            "stages_until_recovery": 1,
+            "points": 5.0
+          },
+          "proxy-4": {
+            "threshold": 0.7521872931551307,
+            "stages_until_recovery": 1,
+            "points": 5.0
+          }
+        },
+        "points": 5.0
+      },
+      "validation_history_stability": {
+        "batches": {
+          "proxy-1": {
+            "retention": 1.1222288095192203,
+            "points": 5
+          },
+          "proxy-2": {
+            "retention": 1.0,
+            "points": 5
+          },
+          "proxy-3": {
+            "retention": 1.0,
+            "points": 5
+          }
+        },
+        "points": 5
+      },
+      "final_sha256": "sha256:3b13f467ee7083857d400ccae463879240c0e0bc5dd4633c759dfa69b4e1413c",
+      "holdout_failures_vs_static": {
+        "source_tail": [],
+        "source_tail_gain_1": [],
+        "source_tail_gain_2": [],
+        "source_tail_gain_3": []
+      },
+      "rounds": [
+        {
+          "round": 2,
+          "stage": "proxy-2",
+          "parent_sha256": "sha256:d9a0d449ddc1fb469dfe48b40f80500626717f1688c7fb9fcbc7cdbccc3468a1",
+          "validation_sha256": "sha256:947ab57748127b45d8f3ad04861f47fb5b3ef8dcda072b5fcb94c4b0812e9abf",
+          "train_sha256": "sha256:2458ef61a38fb2c7b89950fba34e1d7939e6ae59374c9ceaf49d9e569e88f55f",
+          "decision": "adopt",
+          "candidate_sha256": "sha256:3b13f467ee7083857d400ccae463879240c0e0bc5dd4633c759dfa69b4e1413c",
+          "nonregression_failures": [],
+          "before": {
+            "metrics": {
+              "accuracy": 0.8472668810289389,
+              "macro_f1": 0.618061128652845
+            },
+            "groups": {
+              "class:Ethanol": {
+                "support": 164,
+                "recall": 0.9146341463414634,
+                "macro_f1": 0.6237006237006237
+              },
+              "class:Acetaldehyde": {
+                "support": 109,
+                "recall": 0.0,
+                "macro_f1": 0.0
+              },
+              "class:Toluene": {
+                "support": 5,
+                "recall": 0.2,
+                "macro_f1": 0.2857142857142857
+              }
+            }
+          },
+          "candidate": {
+            "metrics": {
+              "accuracy": 0.882636655948553,
+              "macro_f1": 0.7151890566083209
+            },
+            "groups": {
+              "class:Ethanol": {
+                "support": 164,
+                "recall": 0.9329268292682927,
+                "macro_f1": 0.690744920993228
+              },
+              "class:Acetaldehyde": {
+                "support": 109,
+                "recall": 0.3761467889908257,
+                "macro_f1": 0.5157232704402516
+              },
+              "class:Toluene": {
+                "support": 5,
+                "recall": 0.2,
+                "macro_f1": 0.2857142857142857
+              }
+            }
+          }
+        },
+        {
+          "round": 6,
+          "stage": "proxy-4",
+          "parent_sha256": "sha256:3b13f467ee7083857d400ccae463879240c0e0bc5dd4633c759dfa69b4e1413c",
+          "validation_sha256": "sha256:79cb300ea9509c6be1fad4c4a1745464a89f27a6e80e07f0f15204acea825808",
+          "train_sha256": "sha256:28a44b3ca932d3b0b976ba3dfd34861d7db9fac97178f1daed9c7fd3f3bf47cc",
+          "decision": "reject",
+          "candidate_sha256": "sha256:8341a431da77303a1c5edc510fb712bcf4cccb4d3680aec4eceed3628ec5ce10",
+          "nonregression_failures": [
+            "class:Ethanol.recall"
+          ],
+          "before": {
+            "metrics": {
+              "accuracy": 0.934887459807074,
+              "macro_f1": 0.8433697912465833
+            },
+            "groups": {
+              "class:Ethanol": {
+                "support": 164,
+                "recall": 0.926829268292683,
+                "macro_f1": 0.7958115183246073
+              },
+              "class:Acetaldehyde": {
+                "support": 109,
+                "recall": 0.4036697247706422,
+                "macro_f1": 0.567741935483871
+              },
+              "class:Toluene": {
+                "support": 5,
+                "recall": 1.0,
+                "macro_f1": 0.7142857142857143
+              }
+            }
+          },
+          "candidate": {
+            "metrics": {
+              "accuracy": 0.9405144694533762,
+              "macro_f1": 0.8564660468272165
+            },
+            "groups": {
+              "class:Ethanol": {
+                "support": 164,
+                "recall": 0.9207317073170732,
+                "macro_f1": 0.8118279569892473
+              },
+              "class:Acetaldehyde": {
+                "support": 109,
+                "recall": 0.47706422018348627,
+                "macro_f1": 0.6303030303030303
+              },
+              "class:Toluene": {
+                "support": 5,
+                "recall": 1.0,
+                "macro_f1": 0.7142857142857143
+              }
+            }
+          }
+        }
+      ],
+      "independent_holdout_f1": {
+        "source_tail": 0.9507674238277687,
+        "source_tail_gain_1": 0.9266388791572719,
+        "source_tail_gain_2": 0.9353099759106432,
+        "source_tail_gain_3": 0.7412254455832287
+      },
+      "cpu_seconds": [
+        0.13119395000000011,
+        0.13275412100000006,
+        0.12191676400000007
+      ]
+    }
+  },
+  "frozen_external_diagnostics": {
+    "archive_sha256": "sha256:91e8f466f202e7a093d657673ce47311c3e90416f7df3057966058961c351fe4",
+    "batches_macro_f1": {
+      "3": {
+        "static": 0.6422133007877736,
+        "full": 0.6422133007877736,
+        "anchored": 0.6422133007877736,
+        "guarded": 0.6417520093336792,
+        "gain_pair": 0.6422133007877736,
+        "gain_pair_both": 0.6197501655368738,
+        "gain_pair_consensus": 0.6140316580765577
+      },
+      "4": {
+        "static": 0.6184195190034113,
+        "full": 0.6184195190034113,
+        "anchored": 0.6184195190034113,
+        "guarded": 0.626352909306754,
+        "gain_pair": 0.6184195190034113,
+        "gain_pair_both": 0.5934405463817228,
+        "gain_pair_consensus": 0.5715717437642571
+      },
+      "5": {
+        "static": 0.49122686568580015,
+        "full": 0.49122686568580015,
+        "anchored": 0.49122686568580015,
+        "guarded": 0.4874210409443726,
+        "gain_pair": 0.49122686568580015,
+        "gain_pair_both": 0.4857017432512482,
+        "gain_pair_consensus": 0.48812845651080944
+      },
+      "6": {
+        "static": 0.4063967069245613,
+        "full": 0.4063967069245613,
+        "anchored": 0.4063967069245613,
+        "guarded": 0.40212073363244305,
+        "gain_pair": 0.4063967069245613,
+        "gain_pair_both": 0.460439247566056,
+        "gain_pair_consensus": 0.4209824124468435
+      },
+      "7": {
+        "static": 0.3301860225940907,
+        "full": 0.3301860225940907,
+        "anchored": 0.3301860225940907,
+        "guarded": 0.3318066745695142,
+        "gain_pair": 0.3301860225940907,
+        "gain_pair_both": 0.4058483771648634,
+        "gain_pair_consensus": 0.3337550829173163
+      },
+      "8": {
+        "static": 0.29718723717774953,
+        "full": 0.29718723717774953,
+        "anchored": 0.29718723717774953,
+        "guarded": 0.3052103328531462,
+        "gain_pair": 0.29718723717774953,
+        "gain_pair_both": 0.42326893536570953,
+        "gain_pair_consensus": 0.28717192593339386
+      },
+      "9": {
+        "static": 0.22103386809269163,
+        "full": 0.22103386809269163,
+        "anchored": 0.22103386809269163,
+        "guarded": 0.22103386809269163,
+        "gain_pair": 0.22103386809269163,
+        "gain_pair_both": 0.35742386831275724,
+        "gain_pair_consensus": 0.22556558957716008
+      },
+      "10": {
+        "static": 0.4236473267745378,
+        "full": 0.4236473267745378,
+        "anchored": 0.4236473267745378,
+        "guarded": 0.4211164682428634,
+        "gain_pair": 0.4236473267745378,
+        "gain_pair_both": 0.4571013328452103,
+        "gain_pair_consensus": 0.4444331093331564
+      }
+    }
+  },
+  "evaluation_cpu_seconds": {
+    "static": {
+      "median": 0.005233175609999998,
+      "samples": [
+        0.0051571276,
+        0.0055703186899999976,
+        0.005534047079999996,
+        0.005233175609999998,
+        0.005211204179999997
+      ]
+    },
+    "bidirectional": {
+      "median": 0.006057412819999999,
+      "samples": [
+        0.00642593779,
+        0.006057412819999999,
+        0.006102813750000004,
+        0.006014950929999996,
+        0.005821785990000006
+      ]
+    },
+    "consensus": {
+      "median": 0.006195837139999991,
+      "samples": [
+        0.005907225010000001,
+        0.005620189739999999,
+        0.006489813150000003,
+        0.00660053242,
+        0.006195837139999991
+      ]
+    }
+  }
+}
