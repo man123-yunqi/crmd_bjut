@@ -1,48 +1,29 @@
 .venv/
 .env
-.swanlab/
+.env.*
 .netrc
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.ruff_cache/
-.claude/
-*.egg-info/
-vendor/**/build/
-.tmp-tests/
-.browser-profile/
-workdir/
-
-# SwanLab local/offline cache, checkpoints, and generated outputs
-swanlog/
-runs/
-outputs/
-models/
-
-# Do not commit raw or processed competition data
-data/raw/
-data/processed/
-
-# Competition training packages (large; distributed via team drive)
-竞赛训练包/
-
-# Internal meeting materials and stamped personal documents stay local
-比赛讲解/
-报名承诺书/
-meeting2*.txt
-
-# Browser automation profile and Playwright MCP logs
+*.key
+*.pem
 .browser-profile/
 .playwright-mcp/
-
-# Per-task run artifacts (code is tracked, outputs are not)
-tasks/*/runs/
-tasks/*/artifacts/
-tasks/*/outputs/
-tasks/*/*.npz
-tasks/*/swanlog/
-
-# Integration outputs
-evidence/
+.swanlab/
+swanlog/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.tmp-tests/
+workdir/
+build/
 dist/
-
+竞赛训练包/
+data/
+models/
+artifacts/
+outputs/
+runs/
+*.npz
+*.jsonl
+*.jsonl.gz
+*.tar

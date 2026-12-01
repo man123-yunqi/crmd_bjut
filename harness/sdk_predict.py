@@ -38,6 +38,11 @@ def _loaded(code: str, checkpoint: str, stamp: int, size: int):
     return model_module.Model.load(checkpoint), prediction_module.predict
 
 
+@lru_cache(maxsize=8)
+def _artifact_metadata(path: Path, revision: tuple[int, ...]):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def predict(sample, model_dir):
     root = Path(model_dir).resolve()
     raw_checkpoint = os.environ.get("CONTEST_ARTIFACT_PATH")
@@ -47,7 +52,14 @@ def predict(sample, model_dir):
 
     dataset = sample.dataset_key
     metadata_file = root / "submission.json"
-    metadata = json.loads(metadata_file.read_text(encoding="utf-8")) if metadata_file.is_file() else {}
+    metadata = {}
+    if metadata_file.is_file():
+        if root == Path("/model"):
+            stamp = metadata_file.stat()
+            revision = (stamp.st_dev, stamp.st_ino, stamp.st_size, stamp.st_mtime_ns, stamp.st_ctime_ns)
+            metadata = _artifact_metadata(metadata_file, revision)
+        else:
+            metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
     if metadata:
         if metadata.get("schema") != "aiplus.sdk.artifact.v1":
             raise ValueError("不支持的产物元数据")

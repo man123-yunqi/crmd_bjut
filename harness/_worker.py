@@ -18,32 +18,29 @@ import numpy as np  # noqa: E402
 
 from baselines.data import read_dataset  # noqa: E402
 from baselines.model import Model  # noqa: E402
-from baselines.train import metrics  # noqa: E402
 
 
-def _classification_groups(model: Model, data: dict) -> dict[str, dict]:
+def _classification_evaluate(model: Model, data: dict) -> tuple[dict, dict]:
     predicted = model.predict(data["x"]).argmax(axis=1)
     expected = data["y"].astype(int)
-    groups: dict[str, dict] = {}
-    for index, name in enumerate(model.meta["classes"]):
-        mask = expected == index
-        support = int(mask.sum())
-        if support == 0:
-            continue
-        true_positive = int(np.sum((predicted == index) & mask))
-        denominator = int(np.sum(predicted == index)) + support
-        f1 = 2.0 * true_positive / denominator if denominator else 0.0
-        recall = true_positive / support
-        groups[f"class:{name}"] = {
-            "support": support,
-            "macro_f1": float(f1),
-            "recall": float(recall),
-            "confusion": {
-                label: int(np.sum(mask & (predicted == column)))
-                for column, label in enumerate(model.meta["classes"])
-            },
-        }
-    return groups
+    classes = model.meta["classes"]
+    count = len(classes)
+    confusion = np.bincount(count * expected + predicted, minlength=count * count).reshape(count, count)
+    support = confusion.sum(axis=1)
+    correct = confusion.diagonal()
+    denominator = support + confusion.sum(axis=0)
+    visible = denominator > 0
+    f1 = np.zeros(count)
+    f1[visible] = 2 * correct[visible] / denominator[visible]
+    metrics = {"accuracy": float(correct.sum() / len(expected)), "macro_f1": float(f1[visible].mean())}
+    if "SevereFault" in classes:
+        i = classes.index("SevereFault")
+        metrics["severe_miss_rate"] = float((support[i] - correct[i]) / support[i]) if support[i] else None
+    groups = {f"class:{name}": {"support": int(support[i]), "macro_f1": float(f1[i]),
+                                "recall": float(correct[i] / support[i]),
+                                "confusion": dict(zip(classes, confusion[i].tolist()))}
+              for i, name in enumerate(classes) if support[i]}
+    return metrics, groups
 
 
 def _regression_errors(error: np.ndarray) -> dict:
@@ -88,7 +85,7 @@ def main() -> int:
     model = Model.load(checkpoint)
     result = {"rows": int(len(data["ids"]))}
     if task == "classification":
-        result.update(metrics=metrics(model, data), groups=_classification_groups(model, data))
+        result["metrics"], result["groups"] = _classification_evaluate(model, data)
     else:
         expected = data["y"].astype(float)
         error = model.predict(data["x"]) - expected

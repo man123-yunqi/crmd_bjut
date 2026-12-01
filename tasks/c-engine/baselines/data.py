@@ -34,7 +34,23 @@ def json_value(raw):
     return json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject)
 
 
+_FLAT_PATHS = {
+    layout: tuple(json.dumps((("key", key), ("index", i)), ensure_ascii=False, separators=(",", ":"))
+                  for key, width in layout for i in range(width))
+    for layout in ((("features", 24),), (("sensors", 21), ("settings", 3)))
+}
+
+
 def flatten(inputs):
+    if type(inputs) is dict and 1 <= len(inputs) <= 2:
+        items = sorted(inputs.items())
+        if all(type(vector) is list for _, vector in items):
+            layout = tuple((key, len(vector)) for key, vector in items)
+            cached = _FLAT_PATHS.get(layout)
+            if cached is not None:
+                flat = [value for _, vector in items for value in vector]
+                if all(type(value) in (int, float) and math.isfinite(value) for value in flat):
+                    return list(cached), list(map(float, flat))
     paths, values = [], []
     def visit(value, path, depth):
         if depth > 16:

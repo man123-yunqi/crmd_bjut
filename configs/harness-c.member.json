@@ -11,8 +11,15 @@
   "extra_train_args": [
     "--condition-normalize",
     "kmeans6",
+    "--condition-clusters",
+    "6",
     "--condition-columns",
-    "settings"
+    "settings",
+    "--predict-cap",
+    "250",
+    "--preprocess-once",
+    "--validation-every",
+    "0"
   ],
   "drift": {
     "psi_threshold": 0.2,
@@ -29,8 +36,8 @@
     "max_train_seconds": 900
   },
   "actions": {
-    "retrain_epochs": 150,
-    "more_epochs": 150,
+    "retrain_epochs": 60,
+    "more_epochs": 60,
     "learning_rate": 0.001,
     "lower_lr_factor": 0.5,
     "allow_rollback": true

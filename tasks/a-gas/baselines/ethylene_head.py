@@ -5,9 +5,9 @@ import math
 import numpy as np
 
 try:
-    from .pair_head import relative_features
+    from .pair_head import relative_features, standardize_features
 except ImportError:
-    from pair_head import relative_features
+    from pair_head import relative_features, standardize_features
 
 FORMAT_V1 = "contest.gas-ethylene-head.v1"
 FORMAT = "contest.gas-ethylene-head.v2"
@@ -90,12 +90,12 @@ def validate_ethylene_head(head, classes):
             raise ValueError("invalid ethylene head gate evidence")
 
 
-def apply_ethylene_head(head, classes, x, probabilities):
+def apply_ethylene_head(head, classes, x, probabilities, *, features=None):
     validate_ethylene_head(head, classes)
     left, right = head["indices"]
-    features = relative_features(x)
+    features = relative_features(x) if features is None else features
     mean, scale, coefficients = (np.asarray(head[key]) for key in ("mean", "scale", "coefficients"))
-    score = coefficients[0] + np.clip((features - mean) / scale, -10, 10) @ coefficients[1:]
+    score = coefficients[0] + standardize_features(features, mean, scale) @ coefficients[1:]
     active = np.ones(len(score), dtype=bool) if head["format"] == FORMAT_V1 else (
         np.isin(probabilities.argmax(axis=1), (left, right)) & (np.abs(score) >= head["gate_margin"]))
     result = probabilities.copy()

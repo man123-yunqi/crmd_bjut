@@ -7,8 +7,4 @@
 - 取得日期：2026-11-17
 - 原归档 SHA256：`c676c8beeef69cece9cbec5a633d05dbb9832eb22b6f761913f2315bd1f85133`
 
-原 SDK 源码、模板和测试不作修改。构建产生的 build、egg-info 和 Python 缓存不纳入版本管理。
-SDK 分发包没有独立 LICENSE 文件，不擅自声明其开源许可证；仅按赛事用途使用，对外再分发前应核对主办方授权。
-镜像只复制运行 SDK 所需的 pyproject、README、包源码及官方入口模板，不包含官方 live 测试或示例采样客户端。
-
-离线回归：在本仓库根目录运行 `python scripts/test_sdk_offline.py`，不要运行 `tests/test_live.py`。
+本仓库只保留构建所需的原始 SDK 包源码、入口模板和包元数据，不修改这些文件，不纳入示例、测试或构建缓存。分发包没有独立 LICENSE 文件；SDK 按赛事授权使用，对外再分发以主办方授权为准。

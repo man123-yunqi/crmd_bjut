@@ -1,6 +1,2 @@
-* text=auto
-*.sh text eol=lf
-*.ps1 text eol=crlf
-*.py text eol=lf
-*.json text eol=lf
-*.md text eol=lf
+* text=auto eol=lf
+vendor/contest-harness-sdk-1.0.2/pyproject.toml -text whitespace=cr-at-eol

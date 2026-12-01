@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stderr
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -156,12 +157,28 @@ class BridgeTests(unittest.TestCase):
         self.rnd.host_score = 90.0
         self.rnd.action = action
         self.config.update(profile="C")
+        member = json.loads((REPO_ROOT / "configs" / "harness-c.member.json").read_text(encoding="utf-8"))
+        self.config["extra_train_args"] = member["extra_train_args"]
         self.config["gates"].update(metric="rmse", direction="lower", min_delta=0.01)
         self.profile = {"task": "regression", "profile": "C", "classes": []}
         for path in (self.rnd.data.train_path, self.rnd.data.validation_path):
             path.write_text('\n'.join(json.dumps({"id": f"{path.stem}-{i}",
                 "inputs": {"features": list(range(24))}, "answer": float(100 + i)})
                 for i in range(40)), encoding="utf-8")
+
+    def configure_b(self, action="retrain"):
+        self.rnd.dataset_key = "B"
+        self.rnd.task = {"task": "regression", "metric": "rmse", "metric_direction": "lower", "target_unit": "minutes"}
+        self.rnd.frame = {"current_validation": {"rmse": 700.0}}
+        self.rnd.host_score = 650.0
+        self.rnd.action = action
+        self.config.update(profile="B")
+        self.config["gates"].update(metric="rmse", direction="lower", min_delta=0.01)
+        self.profile = {"task": "regression", "profile": "B", "classes": []}
+        for path in (self.rnd.data.train_path, self.rnd.data.validation_path):
+            path.write_text('\n'.join(json.dumps({"id": f"{path.stem}-{i}",
+                "inputs": {"features": list(range(34))}, "answer": float(100 + i * 20)})
+                for i in range(60)), encoding="utf-8")
 
     def configure_a_head(self, macro_f1=0.92):
         classes = ["Ethanol", "Ethylene", "Ammonia", "Acetaldehyde", "Acetone", "Toluene"]
@@ -210,9 +227,9 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.rnd.final["selected_artifact_id"], "candidate")
         self.assertTrue(self.rnd.decision["condition_risk_gate"]["accepted"])
         self.assertEqual(self.training_call["batch_size"], 256)
-        self.assertEqual(self.training_call["epochs"], 150)
+        self.assertEqual(self.training_call["epochs"], 60)
         self.assertEqual(self.training_call["learning_rate"], 0.001)
-        self.assertIn("--parent-blend-alpha", self.training_call["config"]["extra_train_args"])
+        self.assertNotIn("--parent-blend-alpha", self.training_call["config"]["extra_train_args"])
 
     def test_conditioned_parent_cannot_bypass_risk_with_ordinary_retrain(self):
         self.configure_c(action="retrain")
@@ -223,6 +240,9 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.rnd.decision["condition_risk_gate"]["accepted"])
         self.assertEqual(self.rnd.final["selected_artifact_id"], "parent")
         self.assertIsNone(self.training_call["batch_size"])
+        expected = ["--predict-cap", "250", "--preprocess-once", "--validation-every", "0"]
+        self.assertEqual(self.training_call["config"]["extra_train_args"], expected)
+        self.assertEqual(self.rnd.decision["experiment_signature"]["action"]["extra_train_args"], expected)
 
     def test_blended_parent_cannot_bypass_risk_with_ordinary_retrain(self):
         self.configure_c(action="retrain")
@@ -262,6 +282,63 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.rnd.model_inputs[0]["recent_local_decisions"], [previous])
         self.assertEqual(self.rnd.saved["decisions"][-1]["local_safety_gate"], current["local_safety_gate"])
         self.assertEqual(self.rnd.saved["decisions"][-1]["action"], current["action"])
+
+    def test_round_timing_covers_state_and_finish_without_inventing_skipped_phases(self):
+        self.rnd.action = "keep"
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.run_bridge()
+        events = [json.loads(line) for line in stderr.getvalue().splitlines()]
+        timing, = [event for event in events if event["event"] == "sdk_round_timing"]
+        archived = self.rnd.decision["phase_wall_seconds"]
+        phases = timing["phase_wall_seconds"]
+        self.assertEqual(timing["dataset_key"], "A")
+        self.assertEqual(timing["round_index"], self.rnd.round_index)
+        self.assertEqual(timing["decision"], "keep")
+        self.assertEqual(phases, {**archived, "save_state_rpc": phases["save_state_rpc"],
+                                  "finish_rpc": phases["finish_rpc"]})
+        self.assertIn("evaluate_parent", phases)
+        self.assertIn("model_diagnosis", phases)
+        self.assertNotIn("training_subprocess", phases)
+        self.assertNotIn("submit_candidate_rpc", phases)
+        self.assertTrue(all(seconds >= 0 for seconds in phases.values()))
+        self.assertGreaterEqual(timing["round_wall_seconds"], sum(phases.values()))
+
+    def test_parent_evaluation_cache_requires_same_parent_validation_and_profile(self):
+        self.rnd.action = "keep"
+        self.run_bridge()
+        saved = deepcopy(self.rnd.saved)
+        self.assertFalse(self.rnd.decision["parent_evaluation_cache_hit"])
+        self.rnd.round_index = 2
+        self.run_bridge(saved=saved, before_metrics={"macro_f1": 0.60})
+        self.assertTrue(self.rnd.decision["parent_evaluation_cache_hit"])
+        self.assertEqual(self.rnd.decision["local_parent_diagnostics"]["metrics"]["macro_f1"], 0.70)
+        self.assertNotIn("evaluate_parent", self.rnd.decision["phase_wall_seconds"])
+
+        validation = self.rnd.data.validation_path
+        original = validation.read_bytes()
+        validation.write_bytes(original + b"\n")
+        self.run_bridge(saved=saved, before_metrics={"macro_f1": 0.60})
+        self.assertFalse(self.rnd.decision["parent_evaluation_cache_hit"])
+        self.assertEqual(self.rnd.decision["local_parent_diagnostics"]["metrics"]["macro_f1"], 0.60)
+        validation.write_bytes(original)
+
+        self.profile["seed"] = 123
+        self.run_bridge(saved=saved)
+        self.assertFalse(self.rnd.decision["parent_evaluation_cache_hit"])
+        del self.profile["seed"]
+
+        self.rnd.parent.checkpoint_sha256 = "sha256:changed-parent"
+        self.run_bridge(saved=saved)
+        self.assertFalse(self.rnd.decision["parent_evaluation_cache_hit"])
+
+    def test_parent_evaluation_failure_is_not_cached(self):
+        self.rnd.action = "keep"
+        self.run_bridge(evaluation_error=baseline.BaselineError("test failure"))
+        self.assertNotIn("parent_evaluation", self.rnd.saved)
+        self.run_bridge(saved=deepcopy(self.rnd.saved))
+        self.assertFalse(self.rnd.decision["parent_evaluation_cache_hit"])
+        self.assertIn("parent_evaluation", self.rnd.saved)
 
     def test_actual_training_wall_time_enforces_budget_not_reported_inner_time(self):
         self.config["gates"]["max_train_seconds"] = 0.5
@@ -528,12 +605,52 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(any(item["step"] == "action_substitution"
                             for item in self.rnd.decision["local_fallbacks"]))
 
+    def test_b_plain_retrain_switches_to_log1p_short_finetune(self):
+        self.configure_b(action="retrain")
+        self.run_bridge(before_metrics={"rmse": 700.0}, after_metrics={"rmse": 650.0})
+        self.assertEqual(self.rnd.decision["action"]["name"], "short_finetune")
+        self.assertIn("--log1p", self.rnd.decision["action"]["extra_train_args"])
+        self.assertNotIn("--sqrt", self.rnd.decision["action"]["extra_train_args"])
+        self.assertTrue(any(item["step"] == "action_substitution"
+                            for item in self.rnd.decision["local_fallbacks"]))
+
+    def test_b_retrain_after_short_finetune_rejection_stays_at_five_epochs(self):
+        self.configure_b(action="retrain_more_epochs")
+        member = json.loads((REPO_ROOT / "configs" / "harness-b.member.json").read_text(encoding="utf-8"))
+        self.config["actions"].update(member["actions"])
+        self.config["extra_train_args"] = member["extra_train_args"]
+        self.run_bridge(before_metrics={"rmse": 700.0}, after_metrics={"rmse": 710.0})
+        self.assertEqual(self.rnd.decision["action"]["name"], "short_finetune")
+        self.assertEqual(self.rnd.decision["decision"], "reject")
+
+        saved = self.rnd.saved
+        for index, name in enumerate(("retrain", "retrain_lower_lr", "retrain_more_epochs"), start=2):
+            with self.subTest(action=name):
+                self.rnd.round_index = index
+                self.rnd.action = name
+                self.run_bridge(saved=saved, before_metrics={"rmse": 700.0}, after_metrics={"rmse": 650.0})
+                self.assertEqual(self.rnd.decision["action"]["name"], name)
+                self.assertEqual(self.training_call["epochs"], 5)
+                self.assertIn("--log1p", self.training_call["config"]["extra_train_args"])
+
     def test_a_strong_parent_switches_retrain_to_ethylene_head(self):
         self.configure_a_head(0.92)
         self.run_bridge(before_metrics={"macro_f1": 0.92}, after_metrics={"macro_f1": 0.925})
         self.assertEqual(self.rnd.decision["action"]["name"], "fit_ethylene_head")
         self.assertTrue(any(item["step"] == "action_substitution"
                             for item in self.rnd.decision["local_fallbacks"]))
+
+    def test_round_records_data_schedule_summary(self):
+        self.configure_a_head(0.92)
+        self.run_bridge(before_metrics={"macro_f1": 0.92}, after_metrics={"macro_f1": 0.925})
+        summary = self.rnd.decision["data_summary"]
+        self.assertEqual(summary["train_rows"], 120)
+        self.assertEqual(summary["validation_rows"], 120)
+        self.assertEqual(summary["feature_count"], 1)
+        self.assertEqual(summary["train_class_counts"], [20] * 6)
+        self.assertEqual(summary["validation_class_counts"], [20] * 6)
+        self.assertEqual(len(summary["train_sha256"]), len("sha256:") + 64)
+        self.assertIn("data=", self.rnd.submitted["change_summary"])
 
     def test_a_weak_parent_keeps_full_retrain(self):
         self.configure_a_head(0.72)

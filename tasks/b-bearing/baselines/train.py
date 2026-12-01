@@ -95,7 +95,7 @@ def metrics(model, data):
 def train_run(profile, train_path, validation_path, output, *, resume=None, epochs=None,
               learning_rate=None, batch_size=None, seed=None, stage_id="baseline", label_provenance=None,
               hidden=None, log1p=False, asym=1.0, weight_decay=0.0, save_best=False, selection_path=None,
-              units_aux=0.0, rul_bucket_weights=None, spectral_residual=False):
+              units_aux=0.0, rul_bucket_weights=None, spectral_residual=False, sqrt=False, cbrt=False):
     # 参数校验在任何副作用（建目录/加载模型/迁移）之前
     asym = _validate_asym(asym)
     weight_decay = _validate_weight_decay(weight_decay)
@@ -175,11 +175,19 @@ def train_run(profile, train_path, validation_path, output, *, resume=None, epoc
         else:
             if config["hidden"] != model.meta["hidden"]:
                 raise ValueError(f"hidden width conflict: profile declares hidden={config['hidden']} but parent has hidden={model.meta['hidden']}; pass --hidden to migrate explicitly")
-    # 目标变换：--log1p 且当前非 log1p 时切换
+    # 目标变换：--log1p / --sqrt 且当前不一致时切换
     if log1p and model.meta.get("target_transform", "identity") != "log1p":
         old = model.meta.get("target_transform", "identity")
         model.set_target_transform("log1p", train["y"])
         migration.append(f"target_transform {old}->log1p (output layer reinit, target stats recomputed; Adam reset)")
+    if sqrt and model.meta.get("target_transform", "identity") != "sqrt":
+        old = model.meta.get("target_transform", "identity")
+        model.set_target_transform("sqrt", train["y"])
+        migration.append(f"target_transform {old}->sqrt (output layer reinit, target stats recomputed; Adam reset)")
+    if cbrt and model.meta.get("target_transform", "identity") != "cbrt":
+        old = model.meta.get("target_transform", "identity")
+        model.set_target_transform("cbrt", train["y"])
+        migration.append(f"target_transform {old}->cbrt (output layer reinit, target stats recomputed; Adam reset)")
     model.meta["profile"] = config["profile"]
     if bearing_rul:
         model.meta["target_unit"] = "minutes"
@@ -315,6 +323,8 @@ def main():
     parser.add_argument("--label-provenance", help="Required only for historical B classification profiles: JSON with status and method")
     parser.add_argument("--hidden", type=int, help="hidden width; Net2Net widen if larger than checkpoint")
     parser.add_argument("--log1p", action="store_true", help="use log(RUL+1) target transform")
+    parser.add_argument("--sqrt", action="store_true", help="use sqrt(RUL) target transform")
+    parser.add_argument("--cbrt", action="store_true", help="use cbrt(RUL) target transform")
     parser.add_argument("--asym", type=float, default=1.0, help="overestimate penalty coefficient (>=1; 1=symmetric)")
     parser.add_argument("--weight-decay", type=float, default=0.0, help="L2 weight decay (>=0)")
     parser.add_argument("--save-best", action="store_true", help="also save the checkpoint at the best selection epoch")
@@ -333,7 +343,8 @@ def main():
         stage_id=args.stage_id, label_provenance=args.label_provenance,
         hidden=args.hidden, log1p=args.log1p, asym=args.asym, weight_decay=args.weight_decay,
         save_best=args.save_best, selection_path=args.selection, units_aux=args.units_aux,
-        rul_bucket_weights=args.rul_bucket_weights, spectral_residual=args.spectral_residual)
+        rul_bucket_weights=args.rul_bucket_weights, spectral_residual=args.spectral_residual,
+        sqrt=args.sqrt, cbrt=args.cbrt)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 

@@ -17,9 +17,14 @@ def relative_features(x):
     x = np.asarray(x, dtype=np.float64)
     if x.ndim != 2 or x.shape[1] != 128 or not np.all(np.isfinite(x)):
         raise ValueError("pair head requires finite 128-feature rows")
-    groups = np.sign(x.reshape(-1, 16, 8)) * np.log1p(np.abs(x.reshape(-1, 16, 8)))
-    scale = np.maximum(np.mean(np.abs(groups), axis=1, keepdims=True), 1e-8)
-    return (groups / scale).reshape(-1, 128)
+    groups = x.reshape(-1, 16, 8)
+    magnitude = np.abs(groups)
+    np.log1p(magnitude, out=magnitude)
+    scale = np.maximum(np.mean(magnitude, axis=1, keepdims=True), 1e-8)
+    np.copysign(magnitude, groups, out=magnitude)
+    np.add(magnitude, 0.0, out=magnitude)
+    np.divide(magnitude, scale, out=magnitude)
+    return magnitude.reshape(-1, 128)
 
 
 def fit_pair_head(x, y, classes, regularization=1.0):
@@ -74,10 +79,10 @@ def validate_pair_head(head, classes):
         raise ValueError("invalid pair head regularization")
 
 
-def apply_pair_head(head, classes, x, probabilities):
+def apply_pair_head(head, classes, x, probabilities, *, features=None):
     validate_pair_head(head, classes)
     left, right = head["indices"]
-    choose_right = pair_score(head, x) > 0
+    choose_right = pair_score(head, x, features=features) > 0
     result = probabilities.copy()
     pair_mass = result[:, left] + result[:, right]
     result[:, left] = pair_mass * (~choose_right)
@@ -85,10 +90,16 @@ def apply_pair_head(head, classes, x, probabilities):
     return result
 
 
-def pair_score(head, x):
-    transformed = relative_features(x)
+def pair_score(head, x, *, features=None):
+    transformed = relative_features(x) if features is None else features
     mean = np.asarray(head["mean"])
     scale = np.asarray(head["scale"])
     coefficients = np.asarray(head["coefficients"])
-    standardized = np.clip((transformed - mean) / scale, -10, 10)
+    standardized = standardize_features(transformed, mean, scale)
     return coefficients[0] + standardized @ coefficients[1:]
+
+
+def standardize_features(features, mean, scale):
+    standardized = features - mean
+    np.divide(standardized, scale, out=standardized)
+    return np.clip(standardized, -10, 10, out=standardized)

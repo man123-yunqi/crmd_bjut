@@ -14,31 +14,53 @@ from typing import Any
 import numpy as np
 
 MAX_BYTES = 256 * 1024 * 1024
+_FLAT_PATHS = {
+    layout: tuple((("key", key), ("index", i)) for key, width in layout for i in range(width))
+    for layout in ((("features", 24),), (("features", 128),), (("sensors", 21), ("settings", 3)))
+}
 
 
-def flatten_inputs(inputs: Any) -> tuple[list[str], list[float]]:
-    paths: list[str] = []
+def _flatten(inputs: Any) -> tuple[list[tuple], list[float]]:
+    if type(inputs) is dict and 1 <= len(inputs) <= 2:
+        items = sorted(inputs.items())
+        if all(type(vector) is list for _, vector in items):
+            layout = tuple((key, len(vector)) for key, vector in items)
+            cached = _FLAT_PATHS.get(layout)
+            if cached is not None:
+                flat = [value for _, vector in items for value in vector]
+                if all(type(value) in (int, float) and math.isfinite(value) for value in flat):
+                    return list(cached), list(map(float, flat))
+    paths: list[tuple] = []
     values: list[float] = []
 
-    def visit(value: Any, path: list[Any], depth: int) -> None:
-        if depth > 16:
+    def visit(value: Any, path: tuple) -> None:
+        if len(path) > 16:
             raise ValueError("input nesting exceeds limit")
         if isinstance(value, dict):
             for key in sorted(value):
-                visit(value[key], path + [("key", key)], depth + 1)
+                visit(value[key], path + (("key", key),))
         elif isinstance(value, list):
             for index, child in enumerate(value):
-                visit(child, path + [("index", index)], depth + 1)
+                visit(child, path + (("index", index),))
         elif isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-            paths.append(json.dumps(path, ensure_ascii=False, separators=(",", ":")))
+            paths.append(path)
             values.append(float(value))
         else:
             raise ValueError("inputs must contain finite numeric features only")
 
-    visit(inputs, [], 0)
+    visit(inputs, ())
     if not values:
         raise ValueError("expected at least one numeric feature")
     return paths, values
+
+
+def _encode_paths(paths: list[tuple]) -> list[str]:
+    return [json.dumps(path, ensure_ascii=False, separators=(",", ":")) for path in paths]
+
+
+def flatten_inputs(inputs: Any) -> tuple[list[str], list[float]]:
+    paths, values = _flatten(inputs)
+    return _encode_paths(paths), values
 
 
 def read_jsonl(path: str | Path, task: str, classes: list[str] | None = None) -> dict[str, Any]:
@@ -55,7 +77,7 @@ def read_jsonl(path: str | Path, task: str, classes: list[str] | None = None) ->
     targets: list[float] = []
     meta: list[dict[str, Any]] = []
     seen: set[str] = set()
-    paths: list[str] | None = None
+    paths: list[tuple] | None = None
 
     with path.open("r", encoding="utf-8") as stream:
         for number, line in enumerate(stream, 1):
@@ -68,7 +90,7 @@ def read_jsonl(path: str | Path, task: str, classes: list[str] | None = None) ->
             identity = row["id"]
             if not isinstance(identity, str) or not identity or identity in seen:
                 raise ValueError(f"{path}:{number}: sample ids must be unique nonempty strings")
-            current_paths, values = flatten_inputs(row["inputs"])
+            current_paths, values = _flatten(row["inputs"])
             if paths is None:
                 paths = current_paths
             elif paths != current_paths:
@@ -98,7 +120,7 @@ def read_jsonl(path: str | Path, task: str, classes: list[str] | None = None) ->
         "ids": ids,
         "x": np.asarray(rows, dtype=np.float64),
         "y": np.asarray(targets, dtype=np.float64),
-        "paths": paths or [],
+        "paths": _encode_paths(paths or []),
         "meta": meta,
         "path": str(path),
     }

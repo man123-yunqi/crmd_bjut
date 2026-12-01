@@ -1,4 +1,2 @@
-swanlab==0.10.5
 numpy==1.26.4
 ./vendor/contest-harness-sdk-1.0.2
-

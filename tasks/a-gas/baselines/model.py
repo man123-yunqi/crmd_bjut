@@ -8,17 +8,17 @@ from pathlib import Path
 import zipfile
 
 try:
-    from . import six_class_head
-    from .pair_head import apply_pair_head, validate_pair_head
+    from .pair_head import apply_pair_head, relative_features, validate_pair_head
     from .ethylene_head import apply_ethylene_head, validate_ethylene_head
     from .within_sensor_head import apply_within_sensor_head, validate_within_sensor_head
-    from .sensor_gain_head import apply_sensor_gain_head, validate_sensor_gain_head
+    from .panel_head import apply_panel_head, validate_panel_head
+    from .log_mlp_head import apply_log_mlp_head, validate_log_mlp_head
 except ImportError:
-    import six_class_head
-    from pair_head import apply_pair_head, validate_pair_head
+    from pair_head import apply_pair_head, relative_features, validate_pair_head
     from ethylene_head import apply_ethylene_head, validate_ethylene_head
     from within_sensor_head import apply_within_sensor_head, validate_within_sensor_head
-    from sensor_gain_head import apply_sensor_gain_head, validate_sensor_gain_head
+    from panel_head import apply_panel_head, validate_panel_head
+    from log_mlp_head import apply_log_mlp_head, validate_log_mlp_head
 
 _THREADS = int(os.environ.get("BASELINE_CPU_THREADS", "1"))
 if not 1 <= _THREADS <= 8:
@@ -113,19 +113,21 @@ class Model:
             if m["task"] != "classification" or "ethylene_head" not in m:
                 raise ValueError("within-sensor head requires A classification and ethylene head")
             validate_within_sensor_head(m["within_sensor_head"], classes)
-        if "sensor_gain_head" in m:
-            if m["task"] != "classification" or len(m["paths"]) != 128:
-                raise ValueError("sensor-gain head requires the 128-feature A classifier")
-            validate_sensor_gain_head(m["sensor_gain_head"], classes)
-        if "six_class_head" in m:
-            if m["task"] != "classification":
-                raise ValueError("six-class head requires classification")
-            six_class_head.validate(m["six_class_head"], classes, m["paths"])
+        if "panel_head" in m:
+            if m.get("profile") != "A" or "pair_head" not in m or "ethylene_head" not in m:
+                raise ValueError("panel head requires an A parent with pair and ethylene corrections")
+            validate_panel_head(m["panel_head"], classes, m["paths"])
+        if "log_mlp_head" in m:
+            if m.get("profile") != "A" or m["task"] != "classification":
+                raise ValueError("log MLP head requires an A classifier")
+            validate_log_mlp_head(m["log_mlp_head"], classes, m["paths"])
 
     def normalized(self, x):
         if x.ndim != 2 or x.shape[1] != len(self.meta["paths"]) or not np.all(np.isfinite(x)):
             raise ValueError("invalid feature matrix")
-        return np.clip((x - self.mean) / self.scale, -10, 10)
+        normalized = x - self.mean
+        np.divide(normalized, self.scale, out=normalized)
+        return np.clip(normalized, -10, 10, out=normalized)
 
     def forward(self, x):
         hidden = np.tanh(x @ self.params["w1"] + self.params["b1"])
@@ -205,18 +207,19 @@ class Model:
         _, logits = self.forward(self.normalized(x))
         if self.meta["task"] == "classification":
             logits -= logits.max(axis=1, keepdims=True)
-            result = np.exp(logits)
+            result = np.exp(logits, out=logits)
             result /= result.sum(axis=1, keepdims=True)
+            shared = relative_features(x) if "pair_head" in self.meta and "ethylene_head" in self.meta else None
             if "pair_head" in self.meta:
-                result = apply_pair_head(self.meta["pair_head"], self.meta["classes"], x, result)
+                result = apply_pair_head(self.meta["pair_head"], self.meta["classes"], x, result, features=shared)
             if "ethylene_head" in self.meta:
-                result = apply_ethylene_head(self.meta["ethylene_head"], self.meta["classes"], x, result)
+                result = apply_ethylene_head(self.meta["ethylene_head"], self.meta["classes"], x, result, features=shared)
             if "within_sensor_head" in self.meta:
                 result = apply_within_sensor_head(self.meta["within_sensor_head"], self.meta["classes"], x, result)
-            if "sensor_gain_head" in self.meta:
-                result = apply_sensor_gain_head(self.meta["sensor_gain_head"], x, result)
-            if "six_class_head" in self.meta:
-                result = six_class_head.apply(self.meta["six_class_head"], x, result)
+            if "log_mlp_head" in self.meta:
+                result = apply_log_mlp_head(self.meta["log_mlp_head"], self.meta["classes"], x, result)
+            if "panel_head" in self.meta:
+                result = apply_panel_head(self.meta["panel_head"], self.meta["classes"], x, result)
             return result
         return np.maximum(0, logits[:, 0] * self.meta["target_scale"] + self.meta["target_mean"])
 
