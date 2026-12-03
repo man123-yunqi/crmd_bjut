@@ -1,0 +1,23 @@
+{
+  "candidate_raw": {
+    "rmse": 48.614,
+    "mae": 34.281,
+    "bias": -5.8,
+    "nasa": 60259.6,
+    "maxpos": 197.44
+  },
+  "candidate_cap": {
+    "rmse": 49.254,
+    "mae": 34.527,
+    "bias": -6.34,
+    "nasa": 102323.3,
+    "maxpos": 160.0
+  },
+  "parent": {
+    "rmse": 52.27,
+    "mae": 37.575,
+    "bias": -3.87,
+    "nasa": 123106.6,
+    "maxpos": 169.58
+  }
+}

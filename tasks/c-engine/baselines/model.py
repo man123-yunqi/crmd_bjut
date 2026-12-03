@@ -348,19 +348,31 @@ class Model:
         hidden = np.tanh(x @ self.params["w1"] + self.params["b1"])
         return hidden, hidden @ self.params["w2"] + self.params["b2"]
 
-    def fit(self, x, y, epochs):
-        if type(epochs) is not int or not 1 <= epochs <= 10000:
-            raise ValueError("epochs must be between 1 and 10000")
-        x = self.normalized(x)
-        if y.shape != (len(x),) or not len(x):
+    def prepare(self, x, y):
+        """Normalize features and encode targets once for repeated epochs."""
+        prepared_x = self.normalized(x)
+        if y.shape != (len(prepared_x),) or not len(prepared_x):
             raise ValueError("target shape mismatch")
         if self.meta["task"] == "regression":
             encoded = _encode_target(y, self.meta.get("target_transform", "none"))
-            target = (encoded - self.meta["target_mean"]) / self.meta["target_scale"]
+            prepared_y = (encoded - self.meta["target_mean"]) / self.meta["target_scale"]
         else:
             if np.any(y < 0) or np.any(y >= len(self.meta["classes"])):
                 raise ValueError("unknown class")
-            target = y
+            prepared_y = y
+        return prepared_x, prepared_y
+
+    def fit(self, x, y, epochs):
+        if type(epochs) is not int or not 1 <= epochs <= 10000:
+            raise ValueError("epochs must be between 1 and 10000")
+        prepared_x, prepared_y = self.prepare(x, y)
+        return self.fit_prepared(prepared_x, prepared_y, epochs)
+
+    def fit_prepared(self, x, target, epochs):
+        if type(epochs) is not int or not 1 <= epochs <= 10000:
+            raise ValueError("epochs must be between 1 and 10000")
+        if target.shape != (len(x),) or not len(x):
+            raise ValueError("target shape mismatch")
         epoch_losses = []
         for _ in range(epochs):
             # Epoch-indexed shuffling makes split/resumed execution reproduce a continuous run.
